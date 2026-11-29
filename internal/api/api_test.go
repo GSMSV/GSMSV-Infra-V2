@@ -62,6 +62,16 @@ func wantError(t *testing.T, rec *httptest.ResponseRecorder, body map[string]any
 	}
 }
 
+// wantFieldDetail은 details가 웹 API의 fields[] 모양으로 잘못된 입력 하나를 가리키는지 확인한다.
+func wantFieldDetail(t *testing.T, body map[string]any, field, reason string) {
+	t.Helper()
+	got, _ := json.Marshal(body["details"])
+	want, _ := json.Marshal(map[string]any{"fields": []map[string]string{{"field": field, "reason": reason}}})
+	if string(got) != string(want) {
+		t.Fatalf("details = %s, want %s", got, want)
+	}
+}
+
 func TestHealthzNeedsNoAuth(t *testing.T) {
 	h := api.New(api.Config{Secret: secret, BootID: "boot-k3m9x2p7q4ta"})
 	rec, body := call(t, h, "GET", "/healthz", nil)
@@ -141,6 +151,64 @@ func TestUnknownPathIsJSON404(t *testing.T) {
 	h := api.New(api.Config{Secret: secret})
 	rec, body := call(t, h, "GET", "/no/such/path", authed(nil))
 	wantError(t, rec, body, http.StatusNotFound, "RESOURCE_NOT_FOUND", false)
+}
+
+func TestFakeFail(t *testing.T) {
+	fake := api.New(api.Config{Secret: secret, Fake: true})
+
+	// 기댓값은 규약 5.3의 표와 5.2(503·504만 retryable)에서 옮겼다.
+	for code, want := range map[string]struct {
+		status    int
+		retryable bool
+	}{
+		"INVALID_REQUEST":         {400, false},
+		"INVALID_RESOURCE_ID":     {400, false},
+		"UNAUTHENTICATED":         {401, false},
+		"RESOURCE_NOT_FOUND":      {404, false},
+		"JOB_NOT_FOUND":           {404, false},
+		"ALREADY_EXISTS":          {409, false},
+		"VMID_TAKEN":              {409, false},
+		"PORT_TAKEN":              {409, false},
+		"INVALID_STATE":           {409, false},
+		"IDEMPOTENCY_KEY_REUSED":  {422, false},
+		"NODE_CAPACITY":           {422, false},
+		"TEMPLATE_NOT_FOUND":      {422, false},
+		"DISK_SHRINK_NOT_ALLOWED": {422, false},
+		"INTERNAL":                {500, false},
+		"UPSTREAM_UNAVAILABLE":    {503, true},
+		"UPSTREAM_TIMEOUT":        {504, true},
+	} {
+		t.Run(code, func(t *testing.T) {
+			rec, body := call(t, fake, "GET", "/jobs/job-5f6g7h8j9k2m", authed(map[string]string{"X-Fake-Fail": code}))
+			wantError(t, rec, body, want.status, code, want.retryable)
+		})
+	}
+
+	t.Run("unknown code is 400", func(t *testing.T) {
+		rec, body := call(t, fake, "GET", "/jobs/job-5f6g7h8j9k2m", authed(map[string]string{"X-Fake-Fail": "NO_SUCH_CODE"}))
+		wantError(t, rec, body, http.StatusBadRequest, "INVALID_REQUEST", false)
+		wantFieldDetail(t, body, "X-Fake-Fail", "unknown_code")
+	})
+
+	t.Run("authentication comes first", func(t *testing.T) {
+		rec, body := call(t, fake, "GET", "/jobs/job-5f6g7h8j9k2m", map[string]string{"X-Fake-Fail": "UPSTREAM_TIMEOUT"})
+		wantError(t, rec, body, http.StatusUnauthorized, "UNAUTHENTICATED", false)
+	})
+
+	t.Run("health checks ignore it", func(t *testing.T) {
+		for _, path := range []string{"/healthz", "/readyz"} {
+			rec, _ := call(t, fake, "GET", path, map[string]string{"X-Fake-Fail": "UPSTREAM_UNAVAILABLE"})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s: status = %d, want 200", path, rec.Code)
+			}
+		}
+	})
+
+	t.Run("ignored outside fake mode", func(t *testing.T) {
+		plain := api.New(api.Config{Secret: secret})
+		rec, body := call(t, plain, "GET", "/no/such/path", authed(map[string]string{"X-Fake-Fail": "UPSTREAM_UNAVAILABLE"}))
+		wantError(t, rec, body, http.StatusNotFound, "RESOURCE_NOT_FOUND", false)
+	})
 }
 
 func TestRequestID(t *testing.T) {

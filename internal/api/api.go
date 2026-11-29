@@ -18,14 +18,20 @@ type Config struct {
 	BootID string
 	// Checks는 readyz가 돌리는 외부 시스템 검사다. 키가 응답의 checks 이름이 된다.
 	Checks map[string]func(context.Context) error
+	// Fake면 가짜 모드다. X-Fake-Fail 헤더를 받는다 (규약 9장).
+	Fake bool
 }
 
 // New는 내부 API 핸들러를 만든다. 헬스 체크 두 경로만 인증 없이 열고, 나머지는 모두 인증 뒤에 둔다.
 func New(cfg Config) http.Handler {
-	protected := http.NewServeMux()
-	protected.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, "RESOURCE_NOT_FOUND", nil)
 	})
+	var protected http.Handler = mux
+	if cfg.Fake {
+		protected = fakeFail(protected)
+	}
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

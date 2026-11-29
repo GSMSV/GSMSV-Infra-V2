@@ -40,3 +40,8 @@ func writeError(w http.ResponseWriter, r *http.Request, code string, details map
 		RequestID: requestID(r.Context()),
 	})
 }
+
+// fieldDetails는 잘못된 입력 하나를 웹 API 오류의 details.fields[](FieldErrorDetail)와 같은 모양으로 담는다 (규약 5.1).
+func fieldDetails(field, reason string) map[string]any {
+	return map[string]any{"fields": []map[string]string{{"field": field, "reason": reason}}}
+}

@@ -56,6 +56,22 @@ func withRequestID(next http.Handler) http.Handler {
 	})
 }
 
+// fakeFail은 X-Fake-Fail에 적힌 code의 오류로 답한다. Server가 오류 처리를 시험할 때 쓴다.
+func fakeFail(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		code := r.Header.Get("X-Fake-Fail")
+		if code == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if _, ok := codeStatus[code]; !ok {
+			writeError(w, r, "INVALID_REQUEST", fieldDetails("X-Fake-Fail", "unknown_code"))
+			return
+		}
+		writeError(w, r, code, nil)
+	})
+}
+
 func requireSecret(secret string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Internal-Secret")), []byte(secret)) != 1 {
