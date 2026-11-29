@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"time"
+
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
 )
 
 // readyTimeout은 readyz 검사 전체의 시간 제한이다. 규약 6장의 8초 안에 답하려고 여유를 둔다.
@@ -20,7 +23,11 @@ type Config struct {
 	Checks map[string]func(context.Context) error
 	// Fake면 가짜 모드다. X-Fake-Fail 헤더를 받는다 (규약 9장).
 	Fake bool
+	// Jobs는 작업 조회·취소가 읽는 작업 기록이다.
+	Jobs *job.Manager
 }
+
+var jobIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // New는 내부 API 핸들러를 만든다. 헬스 체크 두 경로만 인증 없이 열고, 나머지는 모두 인증 뒤에 둔다.
 func New(cfg Config) http.Handler {
@@ -28,6 +35,8 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, "RESOURCE_NOT_FOUND", nil)
 	})
+	mux.Handle("GET /jobs/{job_id}", jobRoute(http.StatusOK, cfg.Jobs.Get))
+	mux.Handle("POST /jobs/{job_id}/cancel", jobRoute(http.StatusAccepted, cfg.Jobs.Cancel))
 	var protected http.Handler = mux
 	if cfg.Fake {
 		protected = fakeFail(protected)
@@ -40,6 +49,23 @@ func New(cfg Config) http.Handler {
 	root.HandleFunc("GET /readyz", ready(cfg.Checks))
 	root.Handle("/", requireSecret(cfg.Secret, protected))
 	return withRequestID(root)
+}
+
+// jobRoute는 job_id 하나로 작업을 찾아 Job 본문으로 답한다.
+func jobRoute(status int, find func(id string) (job.Job, bool)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("job_id")
+		if !jobIDPattern.MatchString(id) {
+			writeError(w, r, "INVALID_REQUEST", fieldDetails("job_id", "invalid_format"))
+			return
+		}
+		j, ok := find(id)
+		if !ok {
+			writeError(w, r, "JOB_NOT_FOUND", nil)
+			return
+		}
+		writeJSON(w, status, j)
+	}
 }
 
 func ready(checks map[string]func(context.Context) error) http.HandlerFunc {

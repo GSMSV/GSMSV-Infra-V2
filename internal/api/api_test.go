@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/api"
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
 )
 
 const secret = "test-secret"
@@ -208,6 +209,70 @@ func TestFakeFail(t *testing.T) {
 		plain := api.New(api.Config{Secret: secret})
 		rec, body := call(t, plain, "GET", "/no/such/path", authed(map[string]string{"X-Fake-Fail": "UPSTREAM_UNAVAILABLE"}))
 		wantError(t, rec, body, http.StatusNotFound, "RESOURCE_NOT_FOUND", false)
+	})
+}
+
+func TestJobs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		created := time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)
+		m := job.NewManager(func() time.Time { return created })
+		h := api.New(api.Config{Secret: secret, Jobs: m})
+
+		release := make(chan struct{})
+		running, _ := m.Submit("op-1", "a", job.Spec{Type: "vm.create", ResourceID: "vm-k3m9x2p7q4ta", Steps: []job.Step{
+			{Stage: "cloning", Run: func(context.Context) error { <-release; return nil }},
+		}})
+		failed, _ := m.Submit("op-2", "b", job.Spec{Type: "vm.create", ResourceID: "vm-2b3c4d5e6f7g", Steps: []job.Step{
+			{Stage: "cloning", Run: func(context.Context) error {
+				return &job.Error{Code: "VMID_TAKEN", Details: map[string]any{"vmid": 101}}
+			}},
+		}})
+		synctest.Wait()
+
+		// 명세 Job 예시의 칸이다.
+		jobFields := []string{"created_at", "error", "job_id", "queue_position", "resource_id", "stage", "status", "type", "updated_at"}
+
+		// synctest 안에서는 t.Run을 쓸 수 없어 차례로 확인한다.
+		rec, body := call(t, h, "GET", "/jobs/"+running.ID, authed(nil))
+		if rec.Code != http.StatusOK || !slices.Equal(keys(body), jobFields) {
+			t.Fatalf("running job: got %d with fields %v, want 200 with %v", rec.Code, keys(body), jobFields)
+		}
+		want := map[string]any{
+			"job_id": running.ID, "type": "vm.create", "resource_id": "vm-k3m9x2p7q4ta",
+			"status": "running", "stage": "cloning", "queue_position": float64(0),
+			"created_at": "2026-11-12T09:00:00Z", "updated_at": "2026-11-12T09:00:00Z", "error": nil,
+		}
+		if !maps.Equal(body, want) {
+			t.Fatalf("running job: body = %v, want %v", body, want)
+		}
+
+		_, body = call(t, h, "GET", "/jobs/"+failed.ID, authed(nil))
+		e, _ := body["error"].(map[string]any)
+		if body["status"] != "failed" || !slices.Equal(keys(e), []string{"code", "details", "retryable"}) {
+			t.Fatalf("failed job: body = %v, want failed with error {code details retryable}", body)
+		}
+		if e["code"] != "VMID_TAKEN" || e["retryable"] != false || !maps.Equal(e["details"].(map[string]any), map[string]any{"vmid": float64(101)}) {
+			t.Fatalf("failed job: error = %v", e)
+		}
+
+		rec, body = call(t, h, "POST", "/jobs/"+running.ID+"/cancel", authed(nil))
+		if rec.Code != http.StatusAccepted || !slices.Equal(keys(body), jobFields) || body["job_id"] != running.ID {
+			t.Fatalf("cancel: got %d %v, want 202 with the Job", rec.Code, body)
+		}
+
+		for _, suffix := range []string{"", "/cancel"} {
+			method := map[string]string{"": "GET", "/cancel": "POST"}[suffix]
+			rec, body := call(t, h, method, "/jobs/job-nosuchjob00"+suffix, authed(nil))
+			wantError(t, rec, body, http.StatusNotFound, "JOB_NOT_FOUND", false)
+			for _, bad := range []string{"bad.id", strings.Repeat("a", 65)} {
+				rec, body := call(t, h, method, "/jobs/"+bad+suffix, authed(nil))
+				wantError(t, rec, body, http.StatusBadRequest, "INVALID_REQUEST", false)
+				wantFieldDetail(t, body, "job_id", "invalid_format")
+			}
+		}
+
+		close(release)
+		synctest.Wait()
 	})
 }
 
