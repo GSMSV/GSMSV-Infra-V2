@@ -58,7 +58,8 @@ func withRequestID(next http.Handler) http.Handler {
 
 func requireSecret(secret string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Internal-Secret")), []byte(secret)) != 1 {
+		// 시크릿이 비어 있으면 헤더 없는 요청과 같아지므로, 설정이 비었을 때도 열리지 않게 모두 거절한다.
+		if secret == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Internal-Secret")), []byte(secret)) != 1 {
 			writeError(w, r, "UNAUTHENTICATED", nil)
 			return
 		}

@@ -135,6 +135,14 @@ func TestAuth(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("empty secret rejects everything", func(t *testing.T) {
+		open := api.New(api.Config{Secret: ""})
+		for _, header := range []map[string]string{nil, {"X-Internal-Secret": ""}} {
+			rec, body := call(t, open, "GET", "/jobs/job-5f6g7h8j9k2m", header)
+			wantError(t, rec, body, http.StatusUnauthorized, "UNAUTHENTICATED", false)
+		}
+	})
 }
 
 func TestUnknownPathIsJSON404(t *testing.T) {
