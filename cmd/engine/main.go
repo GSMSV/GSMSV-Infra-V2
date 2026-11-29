@@ -12,6 +12,9 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/api"
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
 )
 
 func main() {
@@ -27,6 +30,10 @@ func run() error {
 	if addr == "" {
 		return errors.New("GSMSV_INFRA_ADDR is required")
 	}
+	secret := os.Getenv("GSMSV_INFRA_SHARED_SECRET")
+	if secret == "" {
+		return errors.New("GSMSV_INFRA_SHARED_SECRET is required")
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -38,7 +45,7 @@ func run() error {
 	}
 
 	srv := &http.Server{
-		Handler:           http.NewServeMux(),
+		Handler:           api.New(api.Config{Secret: secret, BootID: job.NewID("boot-")}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
