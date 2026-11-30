@@ -22,6 +22,7 @@ var codeStatus = map[string]int{
 	"NODE_CAPACITY":           http.StatusUnprocessableEntity,
 	"TEMPLATE_NOT_FOUND":      http.StatusUnprocessableEntity,
 	"DISK_SHRINK_NOT_ALLOWED": http.StatusUnprocessableEntity,
+	"GUEST_INIT_FAILED":       http.StatusUnprocessableEntity,
 	"INTERNAL":                http.StatusInternalServerError,
 	"UPSTREAM_UNAVAILABLE":    http.StatusServiceUnavailable,
 	"UPSTREAM_TIMEOUT":        http.StatusGatewayTimeout,

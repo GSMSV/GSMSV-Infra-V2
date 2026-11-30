@@ -30,7 +30,8 @@ type Config struct {
 	VMs *vm.Service
 }
 
-var jobIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+// opaqueIDPattern은 job_id와 Idempotency-Key의 모양이다 (명세 JobId·IdempotencyKey).
+var opaqueIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // New는 내부 API 핸들러를 만든다. 헬스 체크 두 경로만 인증 없이 열고, 나머지는 모두 인증 뒤에 둔다.
 func New(cfg Config) http.Handler {
@@ -40,16 +41,8 @@ func New(cfg Config) http.Handler {
 	})
 	mux.Handle("GET /jobs/{job_id}", jobRoute(http.StatusOK, cfg.Jobs.Get))
 	mux.Handle("POST /jobs/{job_id}/cancel", jobRoute(http.StatusAccepted, cfg.Jobs.Cancel))
-	mux.HandleFunc("GET /vms/{vm_id}", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), syncTimeout)
-		defer cancel()
-		st, err := cfg.VMs.Get(ctx, r.PathValue("vm_id"))
-		if err != nil {
-			writeErr(w, r, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, st)
-	})
+	mux.Handle("POST /vms", createVM(cfg.VMs))
+	mux.Handle("GET /vms/{vm_id}", getVM(cfg.VMs))
 	var protected http.Handler = mux
 	if cfg.Fake {
 		protected = fakeFail(protected)
@@ -68,7 +61,7 @@ func New(cfg Config) http.Handler {
 func jobRoute(status int, find func(id string) (job.Job, bool)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("job_id")
-		if !jobIDPattern.MatchString(id) {
+		if !opaqueIDPattern.MatchString(id) {
 			writeErr(w, r, job.Invalid("INVALID_REQUEST", job.Field{Field: "job_id", Reason: "invalid_format"}))
 			return
 		}

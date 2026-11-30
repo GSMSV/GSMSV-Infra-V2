@@ -20,10 +20,16 @@ import (
 
 const secret = "test-secret"
 
-// call은 핸들러에 요청 하나를 보내고 응답과 JSON 본문을 돌려준다.
+// call은 핸들러에 본문 없는 요청 하나를 보내고 응답과 JSON 본문을 돌려준다.
 func call(t *testing.T, h http.Handler, method, path string, header map[string]string) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
-	req := httptest.NewRequest(method, path, nil)
+	return send(t, h, method, path, header, "")
+}
+
+// send는 call에 요청 본문을 더한 것이다.
+func send(t *testing.T, h http.Handler, method, path string, header map[string]string, reqBody string) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(reqBody))
 	for k, v := range header {
 		req.Header.Set(k, v)
 	}
@@ -183,6 +189,7 @@ func TestFakeFail(t *testing.T) {
 		"NODE_CAPACITY":           {422, false},
 		"TEMPLATE_NOT_FOUND":      {422, false},
 		"DISK_SHRINK_NOT_ALLOWED": {422, false},
+		"GUEST_INIT_FAILED":       {422, false},
 		"INTERNAL":                {500, false},
 		"UPSTREAM_UNAVAILABLE":    {503, true},
 		"UPSTREAM_TIMEOUT":        {504, true},

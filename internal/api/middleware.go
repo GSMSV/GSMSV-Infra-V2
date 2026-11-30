@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/proxmox"
 )
 
 var requestIDPattern = regexp.MustCompile(`^req-[A-Za-z0-9_-]{1,64}$`)
@@ -69,6 +70,17 @@ func fakeFail(next http.Handler) http.Handler {
 		if _, ok := codeStatus[code]; !ok {
 			writeErr(w, r, job.Invalid("INVALID_REQUEST", job.Field{Field: "X-Fake-Fail", Reason: "unknown_code"}))
 			return
+		}
+		// POST /vms가 작업 오류로만 알리는 code는 접수한 뒤 작업을 그 code로 실패시킨다.
+		// 명세가 그 code를 202 뒤 작업 오류로 정해서, 동기로 답하면 Server가 실제와 다른 길을 시험하게 된다.
+		if r.Method == http.MethodPost && r.URL.Path == "/vms" {
+			if ctx, ok := proxmox.WithFakeFail(r.Context(), code); ok {
+				fr := r.WithContext(ctx)
+				next.ServeHTTP(w, fr)
+				// ServeMux는 받은 요청 사본에 경로를 적으므로, 요청 로그가 읽는 r에 옮겨 둔다.
+				r.Pattern = fr.Pattern
+				return
+			}
 		}
 		writeError(w, r, code, nil)
 	})

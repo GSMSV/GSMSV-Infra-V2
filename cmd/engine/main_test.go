@@ -5,12 +5,13 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 )
 
 func TestFakeReadyzHasFourUpChecks(t *testing.T) {
 	rec := httptest.NewRecorder()
-	fakeHandler("s").ServeHTTP(rec, httptest.NewRequest("GET", "/readyz", nil))
+	fakeHandler("s", netip.MustParsePrefix("192.0.2.0/24")).ServeHTTP(rec, httptest.NewRequest("GET", "/readyz", nil))
 
 	var body struct {
 		Status string            `json:"status"`
