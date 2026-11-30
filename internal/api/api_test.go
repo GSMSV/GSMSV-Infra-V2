@@ -227,10 +227,10 @@ func TestJobs(t *testing.T) {
 		h := api.New(api.Config{Secret: secret, Jobs: m})
 
 		release := make(chan struct{})
-		running, _ := m.Submit("op-1", "a", job.Spec{Type: "vm.create", ResourceID: "vm-k3m9x2p7q4ta", Steps: []job.Step{
+		running, _ := m.Submit(t.Context(), "op-1", "a", job.Spec{Type: "vm.create", ResourceID: "vm-k3m9x2p7q4ta", Steps: []job.Step{
 			{Stage: "cloning", Run: func(context.Context) error { <-release; return nil }},
 		}})
-		failed, _ := m.Submit("op-2", "b", job.Spec{Type: "vm.create", ResourceID: "vm-2b3c4d5e6f7g", Steps: []job.Step{
+		failed, _ := m.Submit(t.Context(), "op-2", "b", job.Spec{Type: "vm.create", ResourceID: "vm-2b3c4d5e6f7g", Steps: []job.Step{
 			{Stage: "cloning", Run: func(context.Context) error {
 				return &job.Error{Code: "VMID_TAKEN", Details: map[string]any{"vmid": 101}}
 			}},

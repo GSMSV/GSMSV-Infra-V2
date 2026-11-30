@@ -36,7 +36,7 @@ type Job struct {
 }
 
 // Error는 규약 5.3의 code를 담은 오류다. 단계가 이 값을 돌려주면 작업이 그 code로 실패하고,
-// API는 이 값을 그 code의 오류 본문으로 답한다.
+// API는 이 값을 그 code의 오류 본문으로 답한다. 작업 오류의 Retryable은 code로 정해진다.
 type Error struct {
 	Code      string         `json:"code"`
 	Retryable bool           `json:"retryable"`
@@ -68,16 +68,27 @@ func Cause(err error) *Error {
 	return &Error{Code: "INTERNAL"}
 }
 
+// retryable은 규약 5.2를 따른다. 그대로 다시 보내도 되는 실패는 503·504의 code뿐이다.
+func retryable(code string) bool {
+	return code == "UPSTREAM_UNAVAILABLE" || code == "UPSTREAM_TIMEOUT"
+}
+
 // Spec은 작업 하나의 내용이다.
 type Spec struct {
 	Type       string
 	ResourceID string
-	Steps      []Step
+	// Line이 같은 작업끼리는 첫 단계를 접수 순서대로 하나씩 한다. 비어 있으면 기다리지 않는다.
+	// 줄에서 기다리는 동안 작업은 queued이고, queue_position은 줄에서 앞에 선 작업 수다.
+	Line  string
+	Steps []Step
+	// Precheck는 접수 직전에 요청 ctx로 하는 동기 검사다. 오류면 접수하지 않고 그 오류를 돌려준다.
+	// 같은 키 재전송과 끝나지 않은 작업 검사보다 뒤에 돈다.
+	Precheck func(ctx context.Context) error
 	// Cleanup은 실패하거나 실행 중에 취소됐을 때 만들다 만 것을 지운다. 정리할 것이 없으면 nil이다.
 	Cleanup func(ctx context.Context) error
 }
 
-// Step은 작업의 단계 하나다. Stage가 "queued"인 동안 작업은 queued 상태이고, 그 밖의 단계는 running이다.
+// Step은 작업의 단계 하나다. 단계에 들어서면 작업은 running이다.
 type Step struct {
 	Stage string
 	Run   func(ctx context.Context) error
