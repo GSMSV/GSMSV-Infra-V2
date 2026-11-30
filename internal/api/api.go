@@ -43,6 +43,7 @@ func New(cfg Config) http.Handler {
 	mux.Handle("POST /jobs/{job_id}/cancel", jobRoute(http.StatusAccepted, cfg.Jobs.Cancel))
 	mux.Handle("POST /vms", createVM(cfg.VMs))
 	mux.Handle("GET /vms/{vm_id}", getVM(cfg.VMs))
+	mux.Handle("DELETE /vms/{vm_id}", deleteVM(cfg.VMs))
 	var protected http.Handler = mux
 	if cfg.Fake {
 		protected = fakeFail(protected)

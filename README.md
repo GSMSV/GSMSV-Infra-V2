@@ -33,6 +33,7 @@ GSMSV v2에서 Proxmox·Kubernetes를 다루는 실행 엔진(Go)이다. 아직 
 | `GSMSV_INFRA_ADDR` | 요청을 받을 주소 (`호스트:포트`) |
 | `GSMSV_INFRA_SHARED_SECRET` | Server와 나눠 가진 서비스 사이 인증 시크릿. 저장소·이슈·PR에 쓰지 않는다 |
 | `GSMSV_INFRA_FAKE` | `true`면 가짜 모드. 아직 가짜 모드만 있어서 `true`가 아니면 시작하지 않는다 |
+| `GSMSV_INFRA_INTERNAL_CIDR` | VM 내부 IP 대역 (IPv4, 예 `192.0.2.0/24`). `POST /vms`의 `internal_ip`가 이 대역 밖이면 400이다. Server의 IP 대역과 같게 둔다 |
 
 ### 가짜 모드
 
@@ -40,7 +41,47 @@ Proxmox·게이트웨이·Caddy·Kubernetes 없이 뜬다 (내부 API 규약 9�
 
 ```bash
 export GSMSV_INFRA_SHARED_SECRET="$(openssl rand -hex 32)"
-GSMSV_INFRA_FAKE=true GSMSV_INFRA_ADDR=127.0.0.1:8080 go run ./cmd/engine
+GSMSV_INFRA_FAKE=true GSMSV_INFRA_ADDR=127.0.0.1:8080 GSMSV_INFRA_INTERNAL_CIDR=192.0.2.0/24 go run ./cmd/engine
 ```
 
+가짜 Proxmox는 메모리에만 있다. 엔진을 다시 띄우면 VM과 작업 기록이 모두 사라진다.
+
+- 맡은 노드는 `node-a`, `node-b`다. 다른 노드 이름은 400이다
+- 모든 노드에 모든 이미지(`image`)의 템플릿이 있다. 템플릿 디스크가 4GiB라서 `ssd_gb`가 4보다 작으면 작업이 `DISK_SHRINK_NOT_ALLOWED`로 실패한다
+- Proxmox 동작 하나에 1초 걸린다. VM 만들기는 6초쯤, 지우기는 1초쯤이다
+- 같은 노드의 만들기는 클론 단계를 하나씩 한다. 기다리는 작업의 `queue_position`은 앞에 선 작업 수다
+
+#### VM 한 줄기
+
+서비스 사이 인증 헤더는 이 저장소에 적지 않는다. 비공개 문서의 헤더 이름을 `AUTH`에 넣는다.
+
+```bash
+AUTH="<인증 헤더 이름>: $GSMSV_INFRA_SHARED_SECRET"
+BASE=http://127.0.0.1:8080
+
+# 1. 만들기. 202 { job_id, status: queued, queue_position }
+curl -s -X POST "$BASE/vms" -H "$AUTH" -H 'Idempotency-Key: op-7w8k9q0p1a2s' \
+  -H 'Content-Type: application/json' -d '{
+  "id": "vm-k3m9x2p7q4ta", "node": "node-a", "vmid": 101, "image": "ubuntu-24.04",
+  "vcpu": 2, "memory_mb": 4096, "ssd_gb": 20, "internal_ip": "192.0.2.23",
+  "cloud_init": {"user": "ubuntu", "hostname": "web",
+    "password_hash": "$6$examplesalt0$2JfM0Ti.cvqr0bvAF6JTKw/umeKwk/d/Uv0fdIgBrV3HbBIBe0ciYjL7ka3fdoccr02qCQWzCTTyogwoLOoED0"}}'
+
+# 2. 작업 조회. stage가 queued → cloning → configuring → booting → networking으로 바뀌고 status가 succeeded로 끝난다
+curl -s "$BASE/jobs/<job_id>" -H "$AUTH"
+
+# 3. 실제 상태. provisioned: true
+curl -s "$BASE/vms/vm-k3m9x2p7q4ta" -H "$AUTH"
+
+# 4. 지우기. 작업은 queued → running → succeeded. 같은 Idempotency-Key로 다시 보내면 같은 작업을 준다
+curl -s -X DELETE "$BASE/vms/vm-k3m9x2p7q4ta" -H "$AUTH" -H 'Idempotency-Key: op-8q4n6c3v2k7m'
+
+# 5. 지운 뒤 조회와 다른 키의 지우기는 404 RESOURCE_NOT_FOUND
+curl -s "$BASE/vms/vm-k3m9x2p7q4ta" -H "$AUTH"
+```
+
+#### 오류 흉내 (`X-Fake-Fail`)
+
 요청 헤더에 `X-Fake-Fail: {code}`를 실으면 그 code의 오류로 답한다 (예: `UPSTREAM_UNAVAILABLE`이면 503). code 목록은 내부 API 규약 5.3이고, 목록에 없는 값이면 400 `INVALID_REQUEST`다. 헬스 체크는 이 헤더를 보지 않는다.
+
+`POST /vms`에서 명세가 작업 오류로만 알리는 code(`VMID_TAKEN`, `NODE_CAPACITY`, `TEMPLATE_NOT_FOUND`, `DISK_SHRINK_NOT_ALLOWED`, `GUEST_INIT_FAILED`)는 바로 답하지 않는다. 202로 받은 뒤 작업이 그 code를 내는 단계에서 실패하고, 만들다 만 VM은 지워진다. 실제와 같은 길이라 Server의 작업 실패 처리를 시험할 수 있다.
