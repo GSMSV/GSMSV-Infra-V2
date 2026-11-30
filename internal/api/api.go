@@ -1,0 +1,82 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"time"
+)
+
+// readyTimeout은 readyz 검사 전체의 시간 제한이다. 규약 6장의 8초 안에 답하려고 여유를 둔다.
+const readyTimeout = 5 * time.Second
+
+// Config는 내부 API를 만드는 데 필요한 값이다.
+type Config struct {
+	// Secret은 서비스 사이 인증의 공유 시크릿이다. 비어 있으면 안 된다.
+	Secret string
+	// BootID는 프로세스가 뜰 때마다 새로 정한 값이다 (규약 7장).
+	BootID string
+	// Checks는 readyz가 돌리는 외부 시스템 검사다. 키가 응답의 checks 이름이 된다.
+	Checks map[string]func(context.Context) error
+}
+
+// New는 내부 API 핸들러를 만든다. 헬스 체크 두 경로만 인증 없이 열고, 나머지는 모두 인증 뒤에 둔다.
+func New(cfg Config) http.Handler {
+	protected := http.NewServeMux()
+	protected.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, r, "RESOURCE_NOT_FOUND", nil)
+	})
+
+	root := http.NewServeMux()
+	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "up", "boot_id": cfg.BootID})
+	})
+	root.HandleFunc("GET /readyz", ready(cfg.Checks))
+	root.Handle("/", requireSecret(cfg.Secret, protected))
+	return withRequestID(root)
+}
+
+func ready(checks map[string]func(context.Context) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
+		defer cancel()
+
+		type result struct {
+			name string
+			err  error
+		}
+		results := make(chan result, len(checks))
+		states := make(map[string]string, len(checks))
+		for name, check := range checks {
+			states[name] = "down"
+			go func() { results <- result{name, check(ctx)} }()
+		}
+
+		up := 0
+	collect:
+		for range checks {
+			select {
+			case res := <-results:
+				if res.err == nil {
+					states[res.name] = "up"
+					up++
+				}
+			case <-ctx.Done():
+				// 시간 안에 답하지 않은 검사는 down으로 둔다.
+				break collect
+			}
+		}
+
+		status, code := "up", http.StatusOK
+		if up < len(checks) {
+			status, code = "down", http.StatusServiceUnavailable
+		}
+		writeJSON(w, code, map[string]any{"status": status, "checks": states})
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(body)
+}
