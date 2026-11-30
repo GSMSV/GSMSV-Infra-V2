@@ -77,5 +77,6 @@ func fakeHandler(secret string) http.Handler {
 		BootID: job.NewID("boot-"),
 		Checks: map[string]func(context.Context) error{"proxmox": up, "gateway": up, "caddy": up, "kubernetes": up},
 		Fake:   true,
+		Jobs:   job.NewManager(time.Now),
 	})
 }
