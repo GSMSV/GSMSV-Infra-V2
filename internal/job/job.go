@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -34,7 +35,8 @@ type Job struct {
 	Error *Error `json:"error"`
 }
 
-// Error는 실패한 작업의 원인이다. 단계가 이 값을 돌려주면 작업이 그 code로 실패한다.
+// Error는 규약 5.3의 code를 담은 오류다. 단계가 이 값을 돌려주면 작업이 그 code로 실패하고,
+// API는 이 값을 그 code의 오류 본문으로 답한다.
 type Error struct {
 	Code      string         `json:"code"`
 	Retryable bool           `json:"retryable"`
@@ -42,6 +44,29 @@ type Error struct {
 }
 
 func (e *Error) Error() string { return e.Code }
+
+// Field는 잘못된 입력 칸 하나다. 웹 API 오류의 details.fields[](FieldErrorDetail)와 같은 모양이다 (규약 5.1).
+type Field struct {
+	Field  string `json:"field"`
+	Reason string `json:"reason"`
+}
+
+// Invalid는 잘못된 입력 칸들을 details.fields[]에 담은 오류다.
+func Invalid(code string, fields ...Field) *Error {
+	return &Error{Code: code, Details: map[string]any{"fields": fields}}
+}
+
+// Cause는 err를 바깥에 알릴 오류로 바꾼다. *Error는 그대로, 시간 초과는 UPSTREAM_TIMEOUT, 그 밖은 INTERNAL이다.
+func Cause(err error) *Error {
+	var e *Error
+	switch {
+	case errors.As(err, &e):
+		return e
+	case errors.Is(err, context.DeadlineExceeded):
+		return &Error{Code: "UPSTREAM_TIMEOUT"}
+	}
+	return &Error{Code: "INTERNAL"}
+}
 
 // Spec은 작업 하나의 내용이다.
 type Spec struct {

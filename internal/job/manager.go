@@ -161,10 +161,7 @@ func (m *Manager) finish(e *entry, status Status, cause error) {
 
 	var jerr *Error
 	if cause != nil {
-		var src *Error
-		if !errors.As(cause, &src) {
-			src = &Error{Code: "INTERNAL"}
-		}
+		src := Cause(cause)
 		jerr = &Error{Code: src.Code, Retryable: src.Retryable, Details: maps.Clone(src.Details)}
 	}
 	if status != StatusSucceeded && e.spec.Cleanup != nil && e.spec.Cleanup(context.Background()) != nil {

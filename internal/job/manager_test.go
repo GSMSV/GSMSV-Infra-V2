@@ -3,6 +3,7 @@ package job_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -174,6 +175,10 @@ func TestStepFailure(t *testing.T) {
 		"other error is INTERNAL": {
 			stepErr: errors.New("proxmox said no"),
 			want:    job.Error{Code: "INTERNAL"},
+		},
+		"timeout is UPSTREAM_TIMEOUT": {
+			stepErr: fmt.Errorf("wait guest: %w", context.DeadlineExceeded),
+			want:    job.Error{Code: "UPSTREAM_TIMEOUT"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

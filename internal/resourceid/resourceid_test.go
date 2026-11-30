@@ -1,0 +1,26 @@
+package resourceid_test
+
+import (
+	"testing"
+
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/resourceid"
+)
+
+// 경우는 상수 값 6장의 표에서 옮겼다 (각 저장소의 파서 테스트는 그 목록을 그대로 쓴다).
+func TestIsVM(t *testing.T) {
+	for id, want := range map[string]bool{
+		"vm-k3m9x2p7q4ta":   true,
+		"VM-k3m9x2p7q4ta":   false, // 대문자
+		"vm-k3m9x2p7q4tl":   false, // l은 쓰지 않는 글자
+		"vm-k3m9x2p7":       false, // 12자가 아니다
+		"k3m9x2p7q4ta":      false, // 접두사가 없다
+		"vm_k3m9x2p7q4ta":   false, // 구분자는 하이픈이다
+		"snap-7qz3m8k2":     false, // VM이 아닌 자원
+		"vm-k3m9x2p7q4ta\n": false, // 끝에 줄바꿈
+		"":                  false,
+	} {
+		if got := resourceid.IsVM(id); got != want {
+			t.Errorf("IsVM(%q) = %v, want %v", id, got, want)
+		}
+	}
+}
