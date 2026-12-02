@@ -50,6 +50,7 @@ GSMSV_INFRA_FAKE=true GSMSV_INFRA_ADDR=127.0.0.1:8080 GSMSV_INFRA_INTERNAL_CIDR=
 - 모든 노드에 모든 이미지(`image`)의 템플릿이 있다. 템플릿 디스크가 4GiB라서 `ssd_gb`가 4보다 작으면 작업이 `DISK_SHRINK_NOT_ALLOWED`로 실패한다
 - Proxmox 동작 하나에 1초 걸린다. VM 만들기는 6초쯤, 지우기는 1초쯤이다
 - 같은 노드의 만들기는 클론 단계를 하나씩 한다. 기다리는 작업의 `queue_position`은 앞에 선 작업 수다
+- 노드 현황(`GET /nodes`)의 `total`·`usage`는 명세 예시 값으로 고정이다. `configured`(VM 설정 사양 합계)와 `clone_queue_length`는 만든 VM과 기다리는 작업을 따라 바뀐다. 값은 10초 동안 캐시하고, `?refresh=true`면 바로 다시 읽는다
 
 #### VM 한 줄기
 
@@ -78,6 +79,16 @@ curl -s -X DELETE "$BASE/vms/vm-k3m9x2p7q4ta" -H "$AUTH" -H 'Idempotency-Key: op
 
 # 5. 지운 뒤 조회와 다른 키의 지우기는 404 RESOURCE_NOT_FOUND
 curl -s "$BASE/vms/vm-k3m9x2p7q4ta" -H "$AUTH"
+```
+
+#### 노드 조회
+
+```bash
+# 노드 현황. 만들기 직후처럼 지금 값이 필요하면 ?refresh=true
+curl -s "$BASE/nodes" -H "$AUTH"
+
+# 그 노드에 실제로 있는 VM. 캐시를 쓰지 않는다. 맡지 않은 노드는 404
+curl -s "$BASE/nodes/node-a/vms" -H "$AUTH"
 ```
 
 #### 오류 흉내 (`X-Fake-Fail`)

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/node"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/proxmox"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/resourceid"
 )
@@ -18,9 +19,8 @@ import (
 // shortcut: 실제 Proxmox에서 재기 전의 임시값이다. 계획서 ③의 실제 Proxmox 시험에서 잰 값으로 바꾼다 (규약 12장)
 const guestInitTimeout = 10 * time.Minute
 
-// 명세 VmCreateRequest·VmCloudInit의 정규식이다.
+// 명세 VmCreateRequest·VmCloudInit의 정규식이다. 노드 이름은 node.NamePattern이다.
 var (
-	nodePattern     = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 	imagePattern    = regexp.MustCompile(`^[a-z0-9]+([.-][a-z0-9]+)*$`)
 	userPattern     = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 	hashPattern     = regexp.MustCompile(`^\$6\$(rounds=[0-9]+\$)?[./0-9A-Za-z]{1,16}\$[./0-9A-Za-z]{86}$`)
@@ -73,7 +73,7 @@ func (s *Service) Create(ctx context.Context, key string, r CreateRequest) (job.
 	return s.jobs.Submit(ctx, key, fingerprint("vm.create", r), job.Spec{
 		Type:       "vm.create",
 		ResourceID: r.ID,
-		Line:       r.Node + "/" + s.px.Storage(r.Node, r.Image),
+		Line:       cloneLine(r.Node, s.px.Storage(r.Node, r.Image)),
 		// 키 기억을 잃은 뒤 다시 온 요청도 막는다 (규약 4.3).
 		Precheck: func(ctx context.Context) error {
 			_, err := s.px.Find(ctx, r.ID)
@@ -108,6 +108,13 @@ func (s *Service) Create(ctx context.Context, key string, r CreateRequest) (job.
 	})
 }
 
+// cloneLine은 VM 만들기의 클론 줄 이름이다. 같은 노드·저장소의 클론은 한 줄로 선다.
+func cloneLine(nodeName, storage string) string { return nodeName + "/" + storage }
+
+// CloneQueue는 nodeName의 클론 줄들에서 차례를 기다리는 만들기 작업 수다. 지금 클론 중인 작업은 세지 않는다
+// (명세 NodeStatus.clone_queue_length).
+func (s *Service) CloneQueue(nodeName string) int { return s.jobs.Waiting(cloneLine(nodeName, "")) }
+
 // check는 r을 명세 형식과 이 엔진의 설정(맡은 노드, 내부 대역)으로 검사하고 내부 IP를 준다.
 // 틀린 칸은 모두 details.fields[]에 담는다. 값은 담지 않는다 (password_hash가 오류 본문에 나가지 않게).
 func (s *Service) check(r CreateRequest) (netip.Addr, error) {
@@ -133,7 +140,7 @@ func (s *Service) check(r CreateRequest) (netip.Addr, error) {
 		}
 	}
 
-	if match("node", r.Node, nodePattern) && !slices.Contains(s.px.Nodes(), r.Node) {
+	if match("node", r.Node, node.NamePattern) && !slices.Contains(s.px.Nodes(), r.Node) {
 		add("node", "unknown")
 	}
 	within("vmid", r.VMID, 100, 999999999)
