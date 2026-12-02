@@ -29,6 +29,22 @@ type VM struct {
 	Pending bool
 	// Snapshots는 이 VM에 있는 스냅샷 이름이다. Proxmox에서 직접 만든 것도 들어 있다.
 	Snapshots []string
+	// Template은 클론의 원본이 되는 템플릿인지다.
+	Template bool
+}
+
+// NodeStatus는 노드 하나의 물리 총량과 Proxmox가 모아 둔 실사용량이다.
+type NodeStatus struct {
+	// CPUCores는 물리 코어 수, CPUThreads는 논리 스레드 수다.
+	CPUCores   int
+	CPUThreads int
+	MemoryMB   int
+	// SSDGB는 VM 디스크를 두는 저장소 풀의 크기(GiB)다.
+	SSDGB int
+	// CPUPercent는 노드 전체 CPU 사용률(0~100)이다.
+	CPUPercent   float64
+	MemoryUsedMB int
+	UptimeSec    int
 }
 
 // Config는 Configure가 VM에 넣는 값이다.
@@ -52,6 +68,10 @@ type Client interface {
 	// Find는 이름이 name인 VM을 맡은 노드에서 찾는다. 모든 노드가 답했는데 없을 때만
 	// RESOURCE_NOT_FOUND이고, 닿지 않는 노드가 있으면 UPSTREAM_UNAVAILABLE이다 (규약 2.1).
 	Find(ctx context.Context, name string) (VM, error)
+	// NodeStatus는 node의 총량과 실사용량이다. 닿지 않으면 UPSTREAM_UNAVAILABLE이다.
+	NodeStatus(ctx context.Context, node string) (NodeStatus, error)
+	// VMs는 node에 실제로 있는 VM 전부다. 관리 밖 VM과 템플릿도 넣는다. 닿지 않으면 UPSTREAM_UNAVAILABLE이다.
+	VMs(ctx context.Context, node string) ([]VM, error)
 	// Clone은 ref의 노드에 있는 image 템플릿을 ref 자리로 복제하고 name을 붙인다.
 	// VMID_TAKEN, TEMPLATE_NOT_FOUND, NODE_CAPACITY로 실패할 수 있다.
 	Clone(ctx context.Context, ref Ref, image, name string) error

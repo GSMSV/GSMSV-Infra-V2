@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/node"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/vm"
 )
 
@@ -28,6 +29,8 @@ type Config struct {
 	Jobs *job.Manager
 	// VMs는 VM 엔드포인트가 부르는 VM 서비스다.
 	VMs *vm.Service
+	// Nodes는 노드 조회 엔드포인트가 부르는 노드 서비스다.
+	Nodes *node.Service
 }
 
 // opaqueIDPattern은 job_id와 Idempotency-Key의 모양이다 (명세 JobId·IdempotencyKey).
@@ -44,6 +47,8 @@ func New(cfg Config) http.Handler {
 	mux.Handle("POST /vms", createVM(cfg.VMs))
 	mux.Handle("GET /vms/{vm_id}", getVM(cfg.VMs))
 	mux.Handle("DELETE /vms/{vm_id}", deleteVM(cfg.VMs))
+	mux.Handle("GET /nodes", listNodes(cfg.Nodes))
+	mux.Handle("GET /nodes/{node}/vms", listNodeVMs(cfg.Nodes))
 	var protected http.Handler = mux
 	if cfg.Fake {
 		protected = fakeFail(protected)

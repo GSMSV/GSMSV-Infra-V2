@@ -117,6 +117,47 @@ func (f *Fake) Find(_ context.Context, name string) (VM, error) {
 	return VM{}, &job.Error{Code: "RESOURCE_NOT_FOUND"}
 }
 
+// fakeNodeStatus는 가짜 노드 하나의 총량·실사용량이다. 값은 명세 listNodes 예시와 같다.
+var fakeNodeStatus = NodeStatus{
+	CPUCores: 16, CPUThreads: 32, MemoryMB: 131072, SSDGB: 1800,
+	CPUPercent: 23.5, MemoryUsedMB: 61440, UptimeSec: 1209600,
+}
+
+func (f *Fake) NodeStatus(_ context.Context, node string) (NodeStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := f.reachable(node); err != nil {
+		return NodeStatus{}, err
+	}
+	return fakeNodeStatus, nil
+}
+
+func (f *Fake) VMs(_ context.Context, node string) ([]VM, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n, err := f.reachable(node)
+	if err != nil {
+		return nil, err
+	}
+	vms := make([]VM, 0, len(n.vms))
+	for _, id := range slices.Sorted(maps.Keys(n.vms)) {
+		vms = append(vms, *n.vms[id])
+	}
+	return vms, nil
+}
+
+// reachable은 맡은 노드 중 닿는 node를 준다. f.mu를 쥐고 부른다.
+func (f *Fake) reachable(node string) (*fakeNode, error) {
+	n, ok := f.nodes[node]
+	switch {
+	case !ok:
+		return nil, &job.Error{Code: "RESOURCE_NOT_FOUND"}
+	case n.down:
+		return nil, &job.Error{Code: "UPSTREAM_UNAVAILABLE"}
+	}
+	return n, nil
+}
+
 // op은 바꾸는 가짜 동작 하나다. delay만큼 걸린 뒤, X-Fake-Fail code가 이 동작의 것이면 그 code로
 // 실패하고, 아니면 노드에 apply를 한다.
 func (f *Fake) op(ctx context.Context, name string, node string, apply func(n *fakeNode) error) error {

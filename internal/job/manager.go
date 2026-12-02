@@ -7,6 +7,7 @@ import (
 	"maps"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -123,6 +124,20 @@ func (m *Manager) prior(key, fingerprint, resourceID string) (Job, bool, error) 
 		}
 	}
 	return Job{}, false, nil
+}
+
+// Waiting은 이름이 prefix로 시작하는 줄들에서 차례를 기다리는 작업 수다.
+// 줄마다 맨 앞([0], 지금 첫 단계를 하는 작업)은 세지 않는다.
+func (m *Manager) Waiting(prefix string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for name, line := range m.lines {
+		if strings.HasPrefix(name, prefix) {
+			n += len(line) - 1
+		}
+	}
+	return n
 }
 
 // view는 바깥에 줄 작업 복사본이다. queued면 queue_position을 지금 줄 위치로 채운다. m.mu를 쥐고 부른다.
