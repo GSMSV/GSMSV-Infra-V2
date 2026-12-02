@@ -79,7 +79,13 @@ type Client interface {
 	Configure(ctx context.Context, ref Ref, c Config) error
 	// ResizeDisk는 루트 디스크를 gb(GiB)로 늘린다. 지금보다 작으면 DISK_SHRINK_NOT_ALLOWED다.
 	ResizeDisk(ctx context.Context, ref Ref, gb int) error
+	// Start는 VM을 켠다. 적용을 기다리던 설정 값이 이때 적용된다. 노드 자원이 모자라면 NODE_CAPACITY다.
 	Start(ctx context.Context, ref Ref) error
+	// Stop은 VM을 바로 끈다 (전원 플러그를 뽑는 것과 같다). 적용을 기다리던 설정 값은 끌 때 적용된다.
+	Stop(ctx context.Context, ref Ref) error
+	// Shutdown은 운영체제에 종료를 요청하고 꺼질 때까지 기다린다. 게스트 에이전트가 없으면 ACPI로 요청한다.
+	// 기다리는 시간은 ctx로 정하고, 그 안에 꺼지지 않아도 강제로 끄지 않는다.
+	Shutdown(ctx context.Context, ref Ref) error
 	// WaitGuestInit은 VM 안의 첫 부팅 설정(cloud-init)이 끝날 때까지 게스트 에이전트로 기다린다.
 	// 오류로 끝났으면 GUEST_INIT_FAILED다. 기다리는 시간은 ctx로 정한다.
 	WaitGuestInit(ctx context.Context, ref Ref) error

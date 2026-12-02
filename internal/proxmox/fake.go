@@ -17,14 +17,14 @@ const (
 	fakeTemplateGB = 4
 )
 
-// fakeFails는 가짜 동작이 X-Fake-Fail로 흉내 내는 code와 그 code로 실패하는 동작이다.
-// POST /vms가 작업 오류로만 알리는 code들이다 (명세 createVm).
-var fakeFails = map[string]string{
-	"VMID_TAKEN":              "clone",
-	"NODE_CAPACITY":           "clone",
-	"TEMPLATE_NOT_FOUND":      "clone",
-	"DISK_SHRINK_NOT_ALLOWED": "resize",
-	"GUEST_INIT_FAILED":       "guest_init",
+// fakeFails는 가짜 동작이 X-Fake-Fail로 흉내 내는 code와 그 code로 실패하는 동작들이다.
+// 명령형 요청이 작업 오류로만 알리는 code들이다 (명세 createVm·powerVm).
+var fakeFails = map[string][]string{
+	"VMID_TAKEN":              {"clone"},
+	"NODE_CAPACITY":           {"clone", "start"},
+	"TEMPLATE_NOT_FOUND":      {"clone"},
+	"DISK_SHRINK_NOT_ALLOWED": {"resize"},
+	"GUEST_INIT_FAILED":       {"guest_init"},
 }
 
 type fakeFailKey struct{}
@@ -166,7 +166,7 @@ func (f *Fake) op(ctx context.Context, name string, node string, apply func(n *f
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	if code, _ := ctx.Value(fakeFailKey{}).(string); fakeFails[code] == name {
+	if code, _ := ctx.Value(fakeFailKey{}).(string); slices.Contains(fakeFails[code], name) {
 		return &job.Error{Code: code}
 	}
 	f.mu.Lock()
@@ -216,9 +216,26 @@ func (f *Fake) ResizeDisk(ctx context.Context, ref Ref, gb int) error {
 	})
 }
 
+// Start·Stop·Shutdown은 적용을 기다리던 설정 값을 적용한다 (Proxmox는 켤 때와 API로 끌 때 적용한다).
+// 가짜 운영체제는 종료 요청에 늘 바로 따른다.
+
 func (f *Fake) Start(ctx context.Context, ref Ref) error {
 	return f.change(ctx, "start", ref, func(v *VM) error {
-		v.Running = true
+		v.Running, v.Pending = true, false
+		return nil
+	})
+}
+
+func (f *Fake) Stop(ctx context.Context, ref Ref) error {
+	return f.change(ctx, "stop", ref, func(v *VM) error {
+		v.Running, v.Pending = false, false
+		return nil
+	})
+}
+
+func (f *Fake) Shutdown(ctx context.Context, ref Ref) error {
+	return f.change(ctx, "shutdown", ref, func(v *VM) error {
+		v.Running, v.Pending = false, false
 		return nil
 	})
 }
