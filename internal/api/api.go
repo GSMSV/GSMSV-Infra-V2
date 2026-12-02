@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/firewall"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/node"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/vm"
@@ -31,6 +32,8 @@ type Config struct {
 	VMs *vm.Service
 	// Nodes는 노드 조회 엔드포인트가 부르는 노드 서비스다.
 	Nodes *node.Service
+	// Firewall은 VM 방화벽 맞추기가 부르는 방화벽 서비스다.
+	Firewall *firewall.Service
 }
 
 // opaqueIDPattern은 job_id와 Idempotency-Key의 모양이다 (명세 JobId·IdempotencyKey).
@@ -51,6 +54,7 @@ func New(cfg Config) http.Handler {
 	mux.Handle("PATCH /vms/{vm_id}/spec", resizeVM(cfg.VMs))
 	mux.Handle("GET /nodes", listNodes(cfg.Nodes))
 	mux.Handle("GET /nodes/{node}/vms", listNodeVMs(cfg.Nodes))
+	mux.Handle("PUT /network/vms/{vm_id}/firewall", syncFirewall(cfg.Firewall))
 	var protected http.Handler = mux
 	if cfg.Fake {
 		protected = fakeFail(mux)
