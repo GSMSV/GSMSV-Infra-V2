@@ -121,19 +121,18 @@ func TestSyncFirewallKeepsListOrder(t *testing.T) {
 		// 새 규칙이 앞과 가운데에 끼고 옛 규칙 하나가 빠져도 목록 그대로가 된다.
 		ruleD := proxmox.FirewallRule{ID: "fwrule-2d3f4g5h", Action: "drop", Direction: "out", Protocol: "udp", DPort: "53"}
 		ruleE := proxmox.FirewallRule{ID: "fwrule-6j7k8m9n", Action: "reject", Direction: "in", Protocol: "tcp"}
-		rec, body = putFirewall(t, h, vmID, firewallBody(true,
-			`{"id":"`+ruleD.ID+`","action":"drop","direction":"out","protocol":"udp","dport":"53"}`,
-			specRules[0],
-			`{"id":"`+ruleE.ID+`","action":"reject","direction":"in","protocol":"tcp"}`,
-			specRules[2],
-		))
+		jsonD := `{"id":"` + ruleD.ID + `","action":"drop","direction":"out","protocol":"udp","dport":"53"}`
+		jsonE := `{"id":"` + ruleE.ID + `","action":"reject","direction":"in","protocol":"tcp"}`
+		rec, body = putFirewall(t, h, vmID, firewallBody(true, jsonD, specRules[0], jsonE, specRules[2]))
 		wantSynced(t, rec, body, 2, 1)
 		wantFirewall(t, px, proxmox.Firewall{Enabled: true, Rules: []proxmox.FirewallRule{ruleD, specState[0], ruleE, specState[2]}})
 
-		// 같은 id가 두 번 와도 한 번만 들어간다.
-		rec, body = putFirewall(t, h, vmID, firewallBody(true, specRules[1], specRules[1]))
-		wantSynced(t, rec, body, 1, 4)
-		wantFirewall(t, px, proxmox.Firewall{Enabled: true, Rules: specState[1:2]})
+		// 같은 id가 또 와도 한 번만 들어가고, 뒤에 오는 새 규칙의 자리가 밀리지 않는다.
+		rec, body = putFirewall(t, h, vmID, firewallBody(true, specRules[2]))
+		wantSynced(t, rec, body, 0, 3)
+		rec, body = putFirewall(t, h, vmID, firewallBody(true, jsonD, jsonD, jsonE, specRules[2]))
+		wantSynced(t, rec, body, 2, 0)
+		wantFirewall(t, px, proxmox.Firewall{Enabled: true, Rules: []proxmox.FirewallRule{ruleD, ruleE, specState[2]}})
 	})
 }
 
@@ -197,6 +196,7 @@ func TestSyncFirewallRejects(t *testing.T) {
 			{"source option", firewallBody(true, tcp(`"source":"203.0.113.1 -log nolog"`)), "rules[0].source", "invalid_format"},
 			{"source empty", firewallBody(true, tcp(`"source":""`)), "rules[0].source", "invalid_format"},
 			{"enabled text", `{"enabled":"yes","rules":[]}`, "enabled", "invalid_type"},
+			{"dport number", firewallBody(true, tcp(`"dport":80`)), "rules[0].dport", "invalid_type"},
 		} {
 			rec, body := putFirewall(t, h, vmID, tc.body)
 			wantError(t, rec, body, http.StatusBadRequest, "INVALID_REQUEST", false)

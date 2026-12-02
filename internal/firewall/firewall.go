@@ -120,7 +120,6 @@ func (s *Service) Sync(ctx context.Context, id string, r Request) (Result, error
 		if err := s.px.AddFirewallRule(ctx, v.Ref, i, rule); err != nil {
 			return Result{}, err
 		}
-		have[rule.ID] = true
 		res.Added++
 	}
 	return res, nil
@@ -155,6 +154,7 @@ func check(r Request) ([]proxmox.FirewallRule, error) {
 		add("rules", "required")
 	}
 	rules := make([]proxmox.FirewallRule, 0, len(r.Rules))
+	seen := map[string]bool{}
 	for i, in := range r.Rules {
 		field := func(name string) string { return fmt.Sprintf("rules[%d].%s", i, name) }
 		oneOf := func(name, v string, allowed ...string) {
@@ -189,7 +189,11 @@ func check(r Request) ([]proxmox.FirewallRule, error) {
 			}
 			out.Source = *in.Source
 		}
-		rules = append(rules, out)
+		// 같은 id가 또 오면 첫 규칙만 쓴다. 건너뛴 규칙이 자리를 차지하면 뒤 규칙이 한 칸씩 밀린다.
+		if !seen[in.ID] {
+			seen[in.ID] = true
+			rules = append(rules, out)
+		}
 	}
 	if bad != nil {
 		return nil, job.Invalid("INVALID_REQUEST", bad...)

@@ -5,13 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/vm"
 )
 
-// maxBody는 요청 본문의 최대 크기다. VM 만들기 본문은 1KiB 안팎이다.
+// maxBody는 요청 본문의 최대 크기다. VM 만들기 본문은 1KiB 안팎이다. 방화벽 규칙은 하나에 150바이트쯤이다.
+// shortcut: 방화벽 규칙 400개쯤에서 넘는다. Server의 VM당 규칙 개수 한도(명세에 값이 없다)가 그보다 크면 올린다
 const maxBody = 64 << 10
+
+// arrayIndex는 encoding/json이 배열 칸 이름에 붙이는 `.0`이다. 내부 API는 `rules[0].dport`로 적는다.
+var arrayIndex = regexp.MustCompile(`\.([0-9]+)\b`)
 
 func getVM(vms *vm.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +111,7 @@ func decode(w http.ResponseWriter, r *http.Request, v any) error {
 	case err == nil:
 		return nil
 	case errors.As(err, &typeErr) && typeErr.Field != "":
-		return job.Invalid("INVALID_REQUEST", job.Field{Field: typeErr.Field, Reason: "invalid_type"})
+		return job.Invalid("INVALID_REQUEST", job.Field{Field: arrayIndex.ReplaceAllString(typeErr.Field, "[$1]"), Reason: "invalid_type"})
 	}
 	return &job.Error{Code: "INVALID_REQUEST"}
 }
