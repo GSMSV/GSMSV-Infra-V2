@@ -17,6 +17,8 @@ import (
 
 var t0 = time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)
 
+const line = "node-a/local"
+
 type clock struct {
 	mu sync.Mutex
 	t  time.Time
@@ -66,7 +68,7 @@ func get(t *testing.T, m *job.Manager, id string) job.Job {
 
 func submit(t *testing.T, m *job.Manager, key string, spec job.Spec) job.Job {
 	t.Helper()
-	j, err := m.Submit(key, "body-"+key, spec)
+	j, err := m.Submit(t.Context(), key, "body-"+key, spec)
 	if err != nil {
 		t.Fatalf("Submit(%q): %v", key, err)
 	}
@@ -78,22 +80,28 @@ func newManager() (*job.Manager, *clock) {
 	return job.NewManager(c.now), c
 }
 
+// wantState는 작업의 status·stage·queue_position을 확인한다.
+func wantState(t *testing.T, m *job.Manager, id string, status job.Status, stage string, pos int) {
+	t.Helper()
+	if got := get(t, m, id); got.Status != status || got.Stage != stage || got.QueuePosition != pos {
+		t.Fatalf("job %s: got %s/%s position %d, want %s/%s position %d", id, got.Status, got.Stage, got.QueuePosition, status, stage, pos)
+	}
+}
+
 func TestStatusFollowsStage(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m, c := newManager()
-		wait, waitDone := gate()
+		ahead, aheadDone := gate()
+		submit(t, m, "op-0", job.Spec{Type: "vm.create", ResourceID: "vm-2b3c4d5e6f7g", Line: line, Steps: []job.Step{{Stage: "cloning", Run: ahead}}})
 		clone, cloneDone := gate()
-		j := submit(t, m, "op-1", job.Spec{Type: "vm.create", ResourceID: "vm-k3m9x2p7q4ta", Steps: []job.Step{
-			{Stage: "queued", Run: wait},
+		j := submit(t, m, "op-1", job.Spec{Type: "vm.create", ResourceID: "vm-k3m9x2p7q4ta", Line: line, Steps: []job.Step{
 			{Stage: "cloning", Run: clone},
 		}})
 		synctest.Wait()
-		if got := get(t, m, j.ID); got.Status != job.StatusQueued || got.Stage != "queued" {
-			t.Fatalf("got %s/%s, want queued/queued", got.Status, got.Stage)
-		}
+		wantState(t, m, j.ID, job.StatusQueued, "queued", 1)
 
 		c.advance(20 * time.Second)
-		waitDone <- nil
+		aheadDone <- nil
 		synctest.Wait()
 		got := get(t, m, j.ID)
 		if got.Status != job.StatusRunning || got.Stage != "cloning" || !got.UpdatedAt.Equal(t0.Add(20*time.Second)) {
@@ -109,6 +117,70 @@ func TestStatusFollowsStage(t *testing.T) {
 	})
 }
 
+func TestLine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _ := newManager()
+		var later atomic.Int32
+		// a는 클론 뒤 설정 단계에서 멈춰, 줄이 첫 단계만 차례로 하는지 본다.
+		aClone, aCloneDone := gate()
+		aConf, aConfDone := gate()
+		a := submit(t, m, "op-a", job.Spec{Type: "vm.create", ResourceID: "vm-2b3c4d5e6f7g", Line: line, Steps: []job.Step{
+			{Stage: "cloning", Run: aClone}, {Stage: "configuring", Run: aConf},
+		}})
+		bClone, bCloneDone := gate()
+		b := submit(t, m, "op-b", job.Spec{Type: "vm.create", ResourceID: "vm-3c4d5e6f7g8h", Line: line, Steps: []job.Step{
+			{Stage: "cloning", Run: bClone}, {Stage: "configuring", Run: counted(&later, nil)},
+		}})
+		cClone, _ := gate()
+		c := submit(t, m, "op-c", job.Spec{Type: "vm.create", ResourceID: "vm-4d5e6f7g8h9j", Line: line, Steps: []job.Step{{Stage: "cloning", Run: cClone}}})
+		dClone, dCloneDone := gate()
+		d := submit(t, m, "op-d", job.Spec{Type: "vm.create", ResourceID: "vm-5e6f7g8h9j2k", Line: "node-a/fast", Steps: []job.Step{{Stage: "cloning", Run: dClone}}})
+
+		// 접수 응답(202 본문)부터 줄 위치가 맞다.
+		for _, tc := range []struct {
+			j   job.Job
+			pos int
+		}{{a, 0}, {b, 1}, {c, 2}, {d, 0}} {
+			if tc.j.Status != job.StatusQueued || tc.j.QueuePosition != tc.pos {
+				t.Fatalf("Submit %s = %s position %d, want queued position %d", tc.j.ResourceID, tc.j.Status, tc.j.QueuePosition, tc.pos)
+			}
+		}
+		synctest.Wait()
+		wantState(t, m, a.ID, job.StatusRunning, "cloning", 0)
+		wantState(t, m, b.ID, job.StatusQueued, "queued", 1)
+		wantState(t, m, c.ID, job.StatusQueued, "queued", 2)
+		// 다른 저장소의 줄은 기다리지 않는다.
+		wantState(t, m, d.ID, job.StatusRunning, "cloning", 0)
+
+		// 앞 작업의 클론이 끝나면 그 작업이 다음 단계에 있어도 다음 클론이 시작된다.
+		aCloneDone <- nil
+		synctest.Wait()
+		wantState(t, m, a.ID, job.StatusRunning, "configuring", 0)
+		wantState(t, m, b.ID, job.StatusRunning, "cloning", 0)
+		wantState(t, m, c.ID, job.StatusQueued, "queued", 1)
+
+		eClone, eCloneDone := gate()
+		e := submit(t, m, "op-e", job.Spec{Type: "vm.create", ResourceID: "vm-6f7g8h9j2k3m", Line: line, Steps: []job.Step{{Stage: "cloning", Run: eClone}}})
+		if e.QueuePosition != 2 {
+			t.Fatalf("Submit e: position %d, want 2", e.QueuePosition)
+		}
+		// 줄에서 기다리던 작업을 취소하면 뒤 작업이 바로 당겨진다.
+		m.Cancel(c.ID)
+		wantState(t, m, e.ID, job.StatusQueued, "queued", 1)
+
+		bCloneDone <- nil
+		synctest.Wait()
+		wantState(t, m, b.ID, job.StatusSucceeded, "configuring", 0)
+		wantState(t, m, e.ID, job.StatusRunning, "cloning", 0)
+		wantState(t, m, c.ID, job.StatusCanceled, "queued", 0)
+
+		aConfDone <- nil
+		dCloneDone <- nil
+		eCloneDone <- nil
+		synctest.Wait()
+	})
+}
+
 func TestSubmitIdempotency(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m, _ := newManager()
@@ -118,23 +190,23 @@ func TestSubmitIdempotency(t *testing.T) {
 			{Stage: "cloning", Run: func(ctx context.Context) error { runs.Add(1); return clone(ctx) }},
 		}}
 
-		first, err := m.Submit("op-1", "body-a", spec)
+		first, err := m.Submit(t.Context(), "op-1", "body-a", spec)
 		if err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
 
-		again, err := m.Submit("op-1", "body-a", spec)
+		again, err := m.Submit(t.Context(), "op-1", "body-a", spec)
 		if err != nil || again.ID != first.ID || again.Status != job.StatusRunning {
 			t.Fatalf("same key while running: %+v, %v; want job %s", again, err, first.ID)
 		}
-		if _, err := m.Submit("op-1", "body-b", spec); !errors.Is(err, job.ErrKeyReused) {
+		if _, err := m.Submit(t.Context(), "op-1", "body-b", spec); !errors.Is(err, job.ErrKeyReused) {
 			t.Fatalf("same key, other body: err = %v, want ErrKeyReused", err)
 		}
 
 		cloneDone <- nil
 		synctest.Wait()
-		after, err := m.Submit("op-1", "body-a", spec)
+		after, err := m.Submit(t.Context(), "op-1", "body-a", spec)
 		if err != nil || after.ID != first.ID || after.Status != job.StatusSucceeded {
 			t.Fatalf("same key after finish: %+v, %v; want succeeded job %s", after, err, first.ID)
 		}
@@ -151,7 +223,7 @@ func TestSubmitBusyResource(t *testing.T) {
 		submit(t, m, "op-1", job.Spec{Type: "vm.create", ResourceID: "vm-k3m9x2p7q4ta", Steps: []job.Step{{Stage: "cloning", Run: clone}}})
 		synctest.Wait()
 
-		if _, err := m.Submit("op-2", "body", job.Spec{Type: "vm.delete", ResourceID: "vm-k3m9x2p7q4ta"}); !errors.Is(err, job.ErrResourceBusy) {
+		if _, err := m.Submit(t.Context(), "op-2", "body", job.Spec{Type: "vm.delete", ResourceID: "vm-k3m9x2p7q4ta"}); !errors.Is(err, job.ErrResourceBusy) {
 			t.Fatalf("err = %v, want ErrResourceBusy", err)
 		}
 		submit(t, m, "op-3", job.Spec{Type: "vm.delete", ResourceID: "vm-2b3c4d5e6f7g"})
@@ -160,6 +232,66 @@ func TestSubmitBusyResource(t *testing.T) {
 		synctest.Wait()
 		submit(t, m, "op-4", job.Spec{Type: "vm.delete", ResourceID: "vm-k3m9x2p7q4ta"})
 		synctest.Wait()
+	})
+}
+
+func TestSubmitPrecheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _ := newManager()
+		var checks atomic.Int32
+		exists := &job.Error{Code: "ALREADY_EXISTS"}
+		clone, cloneDone := gate()
+		spec := func(checkErr error) job.Spec {
+			return job.Spec{Type: "vm.create", ResourceID: "vm-k3m9x2p7q4ta", Precheck: counted(&checks, checkErr), Steps: []job.Step{{Stage: "cloning", Run: clone}}}
+		}
+
+		// 검사가 실패하면 접수하지 않고 키도 기억하지 않는다.
+		if _, err := m.Submit(t.Context(), "op-1", "a", spec(exists)); err != exists {
+			t.Fatalf("failing precheck: err = %v, want it returned as is", err)
+		}
+		first, err := m.Submit(t.Context(), "op-1", "a", spec(nil))
+		if err != nil {
+			t.Fatalf("same key after a failed precheck: %v, want accepted", err)
+		}
+
+		// 같은 키 재전송과 끝나지 않은 작업은 검사(Proxmox 조회)보다 먼저 답한다.
+		if again, err := m.Submit(t.Context(), "op-1", "a", spec(exists)); err != nil || again.ID != first.ID {
+			t.Fatalf("retry: %+v, %v; want job %s without precheck", again, err, first.ID)
+		}
+		if _, err := m.Submit(t.Context(), "op-2", "b", spec(exists)); !errors.Is(err, job.ErrResourceBusy) {
+			t.Fatalf("busy: err = %v, want ErrResourceBusy before precheck", err)
+		}
+		if checks.Load() != 2 {
+			t.Fatalf("precheck ran %d times, want 2", checks.Load())
+		}
+
+		synctest.Wait()
+		cloneDone <- nil
+		synctest.Wait()
+	})
+}
+
+func TestJobOutlivesRequest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _ := newManager()
+		type key struct{}
+		ctx, endRequest := context.WithCancel(context.WithValue(t.Context(), key{}, "from request"))
+		var seen atomic.Value
+		clone, cloneDone := gate()
+		j, err := m.Submit(ctx, "op-1", "a", job.Spec{Type: "vm.create", ResourceID: "vm-k3m9x2p7q4ta", Steps: []job.Step{
+			{Stage: "cloning", Run: func(ctx context.Context) error { seen.Store(ctx.Value(key{})); return clone(ctx) }},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		endRequest()
+		synctest.Wait()
+
+		cloneDone <- nil
+		synctest.Wait()
+		if got := get(t, m, j.ID); got.Status != job.StatusSucceeded || seen.Load() != "from request" {
+			t.Fatalf("got %s with value %v, want succeeded with the request's value", got.Status, seen.Load())
+		}
 	})
 }
 
@@ -178,7 +310,16 @@ func TestStepFailure(t *testing.T) {
 		},
 		"timeout is UPSTREAM_TIMEOUT": {
 			stepErr: fmt.Errorf("wait guest: %w", context.DeadlineExceeded),
-			want:    job.Error{Code: "UPSTREAM_TIMEOUT"},
+			want:    job.Error{Code: "UPSTREAM_TIMEOUT", Retryable: true},
+		},
+		// 규약 5.2: 503·504 code만 retryable이다. 단계가 정한 값은 보지 않는다.
+		"unreachable is retryable": {
+			stepErr: &job.Error{Code: "UPSTREAM_UNAVAILABLE"},
+			want:    job.Error{Code: "UPSTREAM_UNAVAILABLE", Retryable: true},
+		},
+		"4xx is never retryable": {
+			stepErr: &job.Error{Code: "NODE_CAPACITY", Retryable: true},
+			want:    job.Error{Code: "NODE_CAPACITY"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -199,11 +340,48 @@ func TestStepFailure(t *testing.T) {
 				if got.Status != job.StatusFailed || got.Stage != "cloning" || got.Error == nil {
 					t.Fatalf("got %+v, want failed at cloning", got)
 				}
-				if got.Error.Code != tc.want.Code || got.Error.Retryable || len(got.Error.Details) != len(tc.want.Details) || got.Error.Details["vmid"] != tc.want.Details["vmid"] {
+				if got.Error.Code != tc.want.Code || got.Error.Retryable != tc.want.Retryable || len(got.Error.Details) != len(tc.want.Details) || got.Error.Details["vmid"] != tc.want.Details["vmid"] {
 					t.Fatalf("error = %+v, want %+v", *got.Error, tc.want)
 				}
 				if cleanups.Load() != 1 || later.Load() != 0 {
 					t.Fatalf("cleanup ran %d times and next step %d times, want 1 and 0", cleanups.Load(), later.Load())
+				}
+			})
+		})
+	}
+}
+
+func TestPanicFailsOnlyThatJob(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cleanup     func(context.Context) error
+		wantDetails map[string]any
+	}{
+		"step panics":        {counted(new(atomic.Int32), nil), nil},
+		"cleanup panics too": {func(context.Context) error { panic("cleanup bug") }, map[string]any{"cleanup": "failed"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m, _ := newManager()
+				j := submit(t, m, "op-1", job.Spec{
+					Type: "vm.create", ResourceID: "vm-k3m9x2p7q4ta",
+					Steps: []job.Step{{Stage: "cloning", Run: func(context.Context) error {
+						var vms map[int]string
+						vms[101] = "boom"
+						return nil
+					}}},
+					Cleanup: tc.cleanup,
+				})
+				synctest.Wait()
+
+				got := get(t, m, j.ID)
+				if got.Status != job.StatusFailed || got.Error.Code != "INTERNAL" || len(got.Error.Details) != len(tc.wantDetails) || got.Error.Details["cleanup"] != tc.wantDetails["cleanup"] {
+					t.Fatalf("got %s error %+v, want failed INTERNAL with details %v", got.Status, got.Error, tc.wantDetails)
+				}
+				// 엔진은 살아 있고 다음 작업을 받는다.
+				next := submit(t, m, "op-2", job.Spec{Type: "vm.delete", ResourceID: "vm-2b3c4d5e6f7g", Steps: []job.Step{{Stage: "running", Run: counted(new(atomic.Int32), nil)}}})
+				synctest.Wait()
+				if got := get(t, m, next.ID); got.Status != job.StatusSucceeded {
+					t.Fatalf("next job: %s, want succeeded", got.Status)
 				}
 			})
 		})
@@ -230,14 +408,12 @@ func TestCleanupFailureIsReported(t *testing.T) {
 func TestCancelQueued(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m, _ := newManager()
+		ahead, aheadDone := gate()
+		submit(t, m, "op-0", job.Spec{Type: "vm.create", ResourceID: "vm-2b3c4d5e6f7g", Line: line, Steps: []job.Step{{Stage: "cloning", Run: ahead}}})
 		var cleanups, later atomic.Int32
-		wait, _ := gate()
 		j := submit(t, m, "op-1", job.Spec{
-			Type: "vm.create", ResourceID: "vm-k3m9x2p7q4ta",
-			Steps: []job.Step{
-				{Stage: "queued", Run: wait},
-				{Stage: "cloning", Run: counted(&later, nil)},
-			},
+			Type: "vm.create", ResourceID: "vm-k3m9x2p7q4ta", Line: line,
+			Steps:   []job.Step{{Stage: "cloning", Run: counted(&later, nil)}},
 			Cleanup: counted(&cleanups, nil),
 		})
 		synctest.Wait()
@@ -246,14 +422,17 @@ func TestCancelQueued(t *testing.T) {
 		if !ok || got.Status != job.StatusCanceled {
 			t.Fatalf("Cancel = %+v, %v; want canceled at once", got, ok)
 		}
-		// 대기 단계의 ctx가 취소돼 그 단계가 끝나야 고루틴이 사라진다.
 		synctest.Wait()
 		got = get(t, m, j.ID)
 		if got.Status != job.StatusCanceled || got.Stage != "queued" || got.Error != nil {
 			t.Fatalf("got %+v, want canceled at queued", got)
 		}
+
+		// 앞 작업이 줄을 비워도 취소한 작업은 돌지 않는다.
+		aheadDone <- nil
+		synctest.Wait()
 		if cleanups.Load() != 0 || later.Load() != 0 {
-			t.Fatalf("cleanup ran %d times and next step %d times, want 0 and 0", cleanups.Load(), later.Load())
+			t.Fatalf("cleanup ran %d times and step %d times, want 0 and 0", cleanups.Load(), later.Load())
 		}
 	})
 }

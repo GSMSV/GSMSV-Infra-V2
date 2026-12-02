@@ -2,6 +2,11 @@ package vm
 
 import (
 	"context"
+	"encoding/json"
+	"math"
+	"net/netip"
+	"regexp"
+	"slices"
 	"time"
 
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
@@ -9,14 +14,159 @@ import (
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/resourceid"
 )
 
-// Service는 VM 요청을 Proxmox 동작으로 옮긴다.
+// guestInitTimeout은 networking 단계에서 VM 안의 cloud-init이 끝나기를 기다리는 최대 시간이다.
+// shortcut: 실제 Proxmox에서 재기 전의 임시값이다. 계획서 ③의 실제 Proxmox 시험에서 잰 값으로 바꾼다 (규약 12장)
+const guestInitTimeout = 10 * time.Minute
+
+// 명세 VmCreateRequest·VmCloudInit의 정규식이다.
+var (
+	nodePattern     = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+	imagePattern    = regexp.MustCompile(`^[a-z0-9]+([.-][a-z0-9]+)*$`)
+	userPattern     = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+	hashPattern     = regexp.MustCompile(`^\$6\$(rounds=[0-9]+\$)?[./0-9A-Za-z]{1,16}\$[./0-9A-Za-z]{86}$`)
+	hostnamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+)
+
+// Service는 VM 요청을 Proxmox 동작과 작업으로 옮긴다.
 type Service struct {
-	px proxmox.Client
+	px       proxmox.Client
+	jobs     *job.Manager
+	internal netip.Prefix
 }
 
-// New는 px로 Proxmox를 부르는 Service를 만든다.
-func New(px proxmox.Client) *Service {
-	return &Service{px: px}
+// New는 px로 Proxmox를 부르고 jobs에 작업을 맡기는 Service를 만든다. internal은 VM 내부 IP가 들어가야 하는 대역이다.
+func New(px proxmox.Client, jobs *job.Manager, internal netip.Prefix) *Service {
+	return &Service{px: px, jobs: jobs, internal: internal}
+}
+
+// CreateRequest는 명세 VmCreateRequest다.
+type CreateRequest struct {
+	ID         string    `json:"id"`
+	Node       string    `json:"node"`
+	VMID       int       `json:"vmid"`
+	Image      string    `json:"image"`
+	VCPU       int       `json:"vcpu"`
+	MemoryMB   int       `json:"memory_mb"`
+	SSDGB      int       `json:"ssd_gb"`
+	InternalIP string    `json:"internal_ip"`
+	CloudInit  CloudInit `json:"cloud_init"`
+}
+
+// CloudInit은 명세 VmCloudInit이다.
+type CloudInit struct {
+	User         string `json:"user"`
+	PasswordHash string `json:"password_hash"`
+	Hostname     string `json:"hostname"`
+}
+
+// Create는 VM 만들기 작업을 받는다 (명세 createVm). key는 멱등 키다.
+func (s *Service) Create(ctx context.Context, key string, r CreateRequest) (job.Job, error) {
+	ip, err := s.check(r)
+	if err != nil {
+		return job.Job{}, err
+	}
+	ref := proxmox.Ref{Node: r.Node, VMID: r.VMID}
+	conf := proxmox.Config{
+		VCPU: r.VCPU, MemoryMB: r.MemoryMB, IP: netip.PrefixFrom(ip, s.internal.Bits()),
+		User: r.CloudInit.User, Hostname: r.CloudInit.Hostname, PasswordHash: r.CloudInit.PasswordHash,
+	}
+	return s.jobs.Submit(ctx, key, fingerprint("vm.create", r), job.Spec{
+		Type:       "vm.create",
+		ResourceID: r.ID,
+		Line:       r.Node + "/" + s.px.Storage(r.Node, r.Image),
+		// 키 기억을 잃은 뒤 다시 온 요청도 막는다 (규약 4.3).
+		Precheck: func(ctx context.Context) error {
+			_, err := s.px.Find(ctx, r.ID)
+			switch {
+			case err == nil:
+				return &job.Error{Code: "ALREADY_EXISTS"}
+			case job.Cause(err).Code == "RESOURCE_NOT_FOUND":
+				return nil
+			}
+			return err
+		},
+		Steps: []job.Step{
+			{Stage: "cloning", Run: func(ctx context.Context) error { return s.px.Clone(ctx, ref, r.Image, r.ID) }},
+			{Stage: "configuring", Run: func(ctx context.Context) error {
+				if err := s.px.Configure(ctx, ref, conf); err != nil {
+					return err
+				}
+				return s.px.ResizeDisk(ctx, ref, r.SSDGB)
+			}},
+			{Stage: "booting", Run: func(ctx context.Context) error { return s.px.Start(ctx, ref) }},
+			{Stage: "networking", Run: func(ctx context.Context) error {
+				wait, cancel := context.WithTimeout(ctx, guestInitTimeout)
+				defer cancel()
+				if err := s.px.WaitGuestInit(wait, ref); err != nil {
+					return err
+				}
+				return s.px.MarkProvisioned(ctx, ref)
+			}},
+		},
+		// 이름이 맞을 때만 지워서, VM 번호가 겹쳐 실패했을 때 그 번호의 다른 VM을 지우지 않는다.
+		Cleanup: func(ctx context.Context) error { return s.px.Delete(ctx, ref, r.ID) },
+	})
+}
+
+// check는 r을 명세 형식과 이 엔진의 설정(맡은 노드, 내부 대역)으로 검사하고 내부 IP를 준다.
+// 틀린 칸은 모두 details.fields[]에 담는다. 값은 담지 않는다 (password_hash가 오류 본문에 나가지 않게).
+func (s *Service) check(r CreateRequest) (netip.Addr, error) {
+	if !resourceid.IsVM(r.ID) {
+		return netip.Addr{}, job.Invalid("INVALID_RESOURCE_ID", job.Field{Field: "id", Reason: "invalid_format"})
+	}
+	var bad []job.Field
+	add := func(field, reason string) { bad = append(bad, job.Field{Field: field, Reason: reason}) }
+	match := func(field, v string, re *regexp.Regexp) bool {
+		switch {
+		case v == "":
+			add(field, "required")
+		case !re.MatchString(v):
+			add(field, "invalid_format")
+		default:
+			return true
+		}
+		return false
+	}
+	within := func(field string, v, lo, hi int) {
+		if v < lo || v > hi {
+			add(field, "out_of_range")
+		}
+	}
+
+	if match("node", r.Node, nodePattern) && !slices.Contains(s.px.Nodes(), r.Node) {
+		add("node", "unknown")
+	}
+	within("vmid", r.VMID, 100, 999999999)
+	if match("image", r.Image, imagePattern) && len(r.Image) > 64 {
+		add("image", "invalid_format")
+	}
+	within("vcpu", r.VCPU, 1, math.MaxInt)
+	within("memory_mb", r.MemoryMB, 1, math.MaxInt)
+	within("ssd_gb", r.SSDGB, 1, math.MaxInt)
+	ip, err := netip.ParseAddr(r.InternalIP)
+	switch {
+	case r.InternalIP == "":
+		add("internal_ip", "required")
+	case err != nil || !ip.Is4():
+		add("internal_ip", "invalid_format")
+	case !s.internal.Contains(ip):
+		// Server의 IP 대역과 이 엔진 설정이 어긋난 것을 만들기 전에 드러낸다 (명세 internal_ip).
+		add("internal_ip", "out_of_range")
+	}
+	match("cloud_init.user", r.CloudInit.User, userPattern)
+	// $6$만 받는다. 다른 모양은 Proxmox가 평문으로 보고 다시 해시해 로그인할 수 없게 된다 (명세 password_hash).
+	match("cloud_init.password_hash", r.CloudInit.PasswordHash, hashPattern)
+	match("cloud_init.hostname", r.CloudInit.Hostname, hostnamePattern)
+	if bad != nil {
+		return netip.Addr{}, job.Invalid("INVALID_REQUEST", bad...)
+	}
+	return ip, nil
+}
+
+// fingerprint는 같은 멱등 키에 같은 요청이 왔는지 가리는 값이다. 파싱한 값으로 만들어 JSON 칸 순서·모르는 칸은 보지 않는다.
+func fingerprint(kind string, body any) string {
+	b, _ := json.Marshal(body)
+	return kind + " " + string(b)
 }
 
 // State는 VM의 지금 상태다. 칸은 내부 API 명세의 VmState와 같다.

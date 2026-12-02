@@ -1,6 +1,9 @@
 package proxmox
 
-import "context"
+import (
+	"context"
+	"net/netip"
+)
 
 // Ref는 Proxmox VM 하나의 자리다. 노드끼리 VM 번호가 겹칠 수 있어 노드와 함께 쓴다 (규약 2.1).
 type Ref struct {
@@ -28,9 +31,41 @@ type VM struct {
 	Snapshots []string
 }
 
+// Config는 Configure가 VM에 넣는 값이다.
+type Config struct {
+	VCPU     int
+	MemoryMB int
+	// IP는 내부 IP와 내부 대역의 접두 길이다. 게이트웨이·DNS는 운영 정보라 클라이언트 설정에서 가져온다.
+	IP       netip.Prefix
+	User     string
+	Hostname string
+	// PasswordHash는 해시여도 비밀값이다. 로그·오류에 넣지 않는다.
+	PasswordHash string
+}
+
 // Client는 Proxmox에 하는 동작이다. 오류는 규약 5.3의 code를 담은 *job.Error다.
 type Client interface {
+	// Nodes는 이 엔진이 맡은 노드 이름이다.
+	Nodes() []string
+	// Storage는 node에서 image 템플릿을 복제할 때 쓰는 저장소다. 같은 노드·저장소의 클론은 한 줄로 선다.
+	Storage(node, image string) string
 	// Find는 이름이 name인 VM을 맡은 노드에서 찾는다. 모든 노드가 답했는데 없을 때만
 	// RESOURCE_NOT_FOUND이고, 닿지 않는 노드가 있으면 UPSTREAM_UNAVAILABLE이다 (규약 2.1).
 	Find(ctx context.Context, name string) (VM, error)
+	// Clone은 ref의 노드에 있는 image 템플릿을 ref 자리로 복제하고 name을 붙인다.
+	// VMID_TAKEN, TEMPLATE_NOT_FOUND, NODE_CAPACITY로 실패할 수 있다.
+	Clone(ctx context.Context, ref Ref, image, name string) error
+	// Configure는 c를 넣고, 방화벽 규칙이 걸리도록 네트워크 장치의 방화벽 사용 표시를 켠다.
+	Configure(ctx context.Context, ref Ref, c Config) error
+	// ResizeDisk는 루트 디스크를 gb(GiB)로 늘린다. 지금보다 작으면 DISK_SHRINK_NOT_ALLOWED다.
+	ResizeDisk(ctx context.Context, ref Ref, gb int) error
+	Start(ctx context.Context, ref Ref) error
+	// WaitGuestInit은 VM 안의 첫 부팅 설정(cloud-init)이 끝날 때까지 게스트 에이전트로 기다린다.
+	// 오류로 끝났으면 GUEST_INIT_FAILED다. 기다리는 시간은 ctx로 정한다.
+	WaitGuestInit(ctx context.Context, ref Ref) error
+	// MarkProvisioned는 만들기를 끝까지 마쳤다는 표시를 VM에 남긴다 (VM.Provisioned).
+	MarkProvisioned(ctx context.Context, ref Ref) error
+	// Delete는 ref 자리의 VM 이름이 name일 때만 끄고, 디스크·스냅샷·cloud-init 데이터와 함께 지운다.
+	// 자리가 비었거나 다른 VM이면 아무것도 하지 않고 nil이다. 여러 번 불러도 같다.
+	Delete(ctx context.Context, ref Ref, name string) error
 }

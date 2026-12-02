@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"syscall"
@@ -36,7 +37,12 @@ func run() error {
 	if secret == "" {
 		return errors.New("GSMSV_INFRA_SHARED_SECRET is required")
 	}
-	// shortcut: 실제 모드 없음, Proxmox 클라이언트(#7)가 생기면 바꾼다
+	// 내부 대역은 운영 정보라 기본값을 두지 않는다.
+	internal, err := netip.ParsePrefix(os.Getenv("GSMSV_INFRA_INTERNAL_CIDR"))
+	if err != nil || !internal.Addr().Is4() {
+		return errors.New("GSMSV_INFRA_INTERNAL_CIDR is required as an IPv4 prefix (e.g. 192.0.2.0/24)")
+	}
+	// shortcut: 실제 모드 없음, 실제 Proxmox 클라이언트(계획서 ③)가 생기면 바꾼다
 	if os.Getenv("GSMSV_INFRA_FAKE") != "true" {
 		return errors.New("only fake mode is implemented: set GSMSV_INFRA_FAKE=true")
 	}
@@ -51,7 +57,7 @@ func run() error {
 	}
 
 	srv := &http.Server{
-		Handler:           fakeHandler(secret),
+		Handler:           fakeHandler(secret, internal.Masked()),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -74,15 +80,19 @@ func run() error {
 // fakeNodes는 가짜 모드가 맡는 Proxmox 노드다. 이름은 명세 예시를 따랐다.
 var fakeNodes = []string{"node-a", "node-b"}
 
+// fakeStepDelay는 가짜 Proxmox 동작 하나가 걸리는 시간이다. 작업 조회에서 단계가 바뀌는 것이 보일 만큼만 둔다 (규약 9장).
+const fakeStepDelay = time.Second
+
 // fakeHandler는 가짜 모드의 내부 API다. 가짜 외부 시스템은 언제나 닿는다.
-func fakeHandler(secret string) http.Handler {
+func fakeHandler(secret string, internal netip.Prefix) http.Handler {
 	up := func(context.Context) error { return nil }
+	jobs := job.NewManager(time.Now)
 	return api.New(api.Config{
 		Secret: secret,
 		BootID: job.NewID("boot-"),
 		Checks: map[string]func(context.Context) error{"proxmox": up, "gateway": up, "caddy": up, "kubernetes": up},
 		Fake:   true,
-		Jobs:   job.NewManager(time.Now),
-		VMs:    vm.New(proxmox.NewFake(fakeNodes...)),
+		Jobs:   jobs,
+		VMs:    vm.New(proxmox.NewFake(fakeStepDelay, fakeNodes...), jobs, internal),
 	})
 }

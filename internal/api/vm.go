@@ -1,0 +1,80 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/vm"
+)
+
+// maxBody는 요청 본문의 최대 크기다. VM 만들기 본문은 1KiB 안팎이다.
+const maxBody = 64 << 10
+
+func getVM(vms *vm.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), syncTimeout)
+		defer cancel()
+		st, err := vms.Get(ctx, r.PathValue("vm_id"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
+	}
+}
+
+func createVM(vms *vm.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		key, err := idempotencyKey(r)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		var req vm.CreateRequest
+		if err := decode(w, r, &req); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), syncTimeout)
+		defer cancel()
+		j, err := vms.Create(ctx, key, req)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeAccepted(w, j)
+	}
+}
+
+// idempotencyKey는 명령형 작업 요청의 Idempotency-Key다. 없거나 형식이 틀리면 400이다 (규약 4.3).
+func idempotencyKey(r *http.Request) (string, error) {
+	k := r.Header.Get("Idempotency-Key")
+	switch {
+	case k == "":
+		return "", job.Invalid("INVALID_REQUEST", job.Field{Field: "Idempotency-Key", Reason: "required"})
+	case !opaqueIDPattern.MatchString(k):
+		return "", job.Invalid("INVALID_REQUEST", job.Field{Field: "Idempotency-Key", Reason: "invalid_format"})
+	}
+	return k, nil
+}
+
+// decode는 JSON 본문을 v에 읽는다. 모르는 칸은 무시한다 (규약 2장).
+func decode(w http.ResponseWriter, r *http.Request, v any) error {
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(v)
+	var typeErr *json.UnmarshalTypeError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &typeErr) && typeErr.Field != "":
+		return job.Invalid("INVALID_REQUEST", job.Field{Field: typeErr.Field, Reason: "invalid_type"})
+	}
+	return &job.Error{Code: "INVALID_REQUEST"}
+}
+
+// writeAccepted는 명세 JobAccepted 본문으로 202를 답한다.
+func writeAccepted(w http.ResponseWriter, j job.Job) {
+	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": j.ID, "status": j.Status, "queue_position": j.QueuePosition})
+}
