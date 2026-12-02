@@ -50,6 +50,7 @@ GSMSV_INFRA_FAKE=true GSMSV_INFRA_ADDR=127.0.0.1:8080 GSMSV_INFRA_INTERNAL_CIDR=
 - 모든 노드에 모든 이미지(`image`)의 템플릿이 있다. 템플릿 디스크가 4GiB라서 `ssd_gb`가 4보다 작으면 작업이 `DISK_SHRINK_NOT_ALLOWED`로 실패한다
 - Proxmox 동작 하나에 1초 걸린다. VM 만들기는 6초쯤, 지우기는 1초쯤이다
 - 같은 노드의 만들기는 클론 단계를 하나씩 한다. 기다리는 작업의 `queue_position`은 앞에 선 작업 수다
+- 가짜 운영체제는 종료 요청(`shutdown`·`reboot`)에 늘 따른다. `reboot`는 끄기와 켜기라서 2초쯤 걸린다
 - 노드 현황(`GET /nodes`)의 `total`·`usage`는 명세 예시 값으로 고정이다. `configured`(VM 설정 사양 합계)와 `clone_queue_length`는 만든 VM과 기다리는 작업을 따라 바뀐다. 값은 10초 동안 캐시하고, `?refresh=true`면 바로 다시 읽는다
 
 #### VM 한 줄기
@@ -74,6 +75,10 @@ curl -s "$BASE/jobs/<job_id>" -H "$AUTH"
 # 3. 실제 상태. provisioned: true
 curl -s "$BASE/vms/vm-k3m9x2p7q4ta" -H "$AUTH"
 
+# 전원. action은 start·stop·shutdown·reboot이고, 이미 그 상태면 바로 성공한다
+curl -s -X POST "$BASE/vms/vm-k3m9x2p7q4ta/power" -H "$AUTH" -H 'Idempotency-Key: op-9q8w7e6r5t4y' \
+  -H 'Content-Type: application/json' -d '{"action": "shutdown"}'
+
 # 4. 지우기. 작업은 queued → running → succeeded. 같은 Idempotency-Key로 다시 보내면 같은 작업을 준다
 curl -s -X DELETE "$BASE/vms/vm-k3m9x2p7q4ta" -H "$AUTH" -H 'Idempotency-Key: op-8q4n6c3v2k7m'
 
@@ -95,4 +100,11 @@ curl -s "$BASE/nodes/node-a/vms" -H "$AUTH"
 
 요청 헤더에 `X-Fake-Fail: {code}`를 실으면 그 code의 오류로 답한다 (예: `UPSTREAM_UNAVAILABLE`이면 503). code 목록은 내부 API 규약 5.3이고, 목록에 없는 값이면 400 `INVALID_REQUEST`다. 헬스 체크는 이 헤더를 보지 않는다.
 
-`POST /vms`에서 명세가 작업 오류로만 알리는 code(`VMID_TAKEN`, `NODE_CAPACITY`, `TEMPLATE_NOT_FOUND`, `DISK_SHRINK_NOT_ALLOWED`, `GUEST_INIT_FAILED`)는 바로 답하지 않는다. 202로 받은 뒤 작업이 그 code를 내는 단계에서 실패하고, 만들다 만 VM은 지워진다. 실제와 같은 길이라 Server의 작업 실패 처리를 시험할 수 있다.
+명세가 작업 오류로만 알리는 code는 바로 답하지 않는다. 202로 받은 뒤 작업이 그 code를 내는 단계에서 실패한다. 실제와 같은 길이라 Server의 작업 실패 처리를 시험할 수 있다.
+
+| 요청 | 작업 실패로 흉내 내는 code |
+|---|---|
+| `POST /vms` | `VMID_TAKEN`, `NODE_CAPACITY`, `TEMPLATE_NOT_FOUND`, `DISK_SHRINK_NOT_ALLOWED`, `GUEST_INIT_FAILED`. 만들다 만 VM은 지워진다 |
+| `POST /vms/{vm_id}/power` | `NODE_CAPACITY`. 켜기(`start`·`reboot`)에서 실패하고 VM은 꺼진 채로 남는다. 켜기가 없는 요청(`stop`·`shutdown`, 이미 켜진 VM의 `start`)은 실제처럼 그대로 성공한다 |
+
+`UPSTREAM_TIMEOUT`처럼 동기 오류이기도 한 code는 어느 요청에서든 바로 답한다 (규약 9장).

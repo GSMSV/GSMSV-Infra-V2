@@ -27,20 +27,33 @@ func getVM(vms *vm.Service) http.HandlerFunc {
 }
 
 func createVM(vms *vm.Service) http.HandlerFunc {
+	return command(func(ctx context.Context, key string, _ *http.Request, b vm.CreateRequest) (job.Job, error) {
+		return vms.Create(ctx, key, b)
+	})
+}
+
+func powerVM(vms *vm.Service) http.HandlerFunc {
+	return command(func(ctx context.Context, key string, r *http.Request, b vm.PowerRequest) (job.Job, error) {
+		return vms.Power(ctx, key, r.PathValue("vm_id"), b)
+	})
+}
+
+// command는 JSON 본문이 있는 명령형 작업 요청을 받아 202로 답한다. 멱등 키를 먼저 보고 본문을 T로 읽는다.
+func command[T any](submit func(ctx context.Context, key string, r *http.Request, body T) (job.Job, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		key, err := idempotencyKey(r)
 		if err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		var req vm.CreateRequest
-		if err := decode(w, r, &req); err != nil {
+		var body T
+		if err := decode(w, r, &body); err != nil {
 			writeErr(w, r, err)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), syncTimeout)
 		defer cancel()
-		j, err := vms.Create(ctx, key, req)
+		j, err := submit(ctx, key, r, body)
 		if err != nil {
 			writeErr(w, r, err)
 			return

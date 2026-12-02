@@ -220,6 +220,89 @@ func (s *Service) Delete(ctx context.Context, key, id string) (job.Job, error) {
 	})
 }
 
+// PowerRequest는 명세 VmPowerRequest다.
+type PowerRequest struct {
+	Action string `json:"action"`
+}
+
+// powerOp은 전원 작업이 Proxmox에 하는 동작 하나다.
+type powerOp func(ctx context.Context, px proxmox.Client, ref proxmox.Ref) error
+
+// powerPlans는 동작마다 켜진 VM과 꺼진 VM에서 차례로 할 일이다 (명세 powerVm의 표). 비어 있으면 이미 그 상태라 바로 성공이다.
+// reboot는 Proxmox의 reboot 대신 종료 요청 뒤 켜기로 한다. Proxmox의 reboot는 끄기까지만 하고 다시 켜기는 따로 일어나서
+// 켜기가 실패해도 그 오류를 받을 수 없다. 끄고 켜도 적용을 기다리던 설정 값은 똑같이 적용된다.
+var powerPlans = map[string]struct{ running, stopped []powerOp }{
+	"start":    {stopped: []powerOp{start}},
+	"stop":     {running: []powerOp{stop}},
+	"shutdown": {running: []powerOp{shutdown}},
+	"reboot":   {running: []powerOp{shutdown, start}, stopped: []powerOp{start}},
+}
+
+// shutdownTimeout은 shutdown·reboot에서 운영체제가 꺼지기를 기다리는 최대 시간이다.
+// shortcut: 실제 Proxmox에서 재기 전의 임시값이다. 계획서 ③의 실제 Proxmox 시험에서 잰 값으로 바꾼다 (규약 12장)
+const shutdownTimeout = 3 * time.Minute
+
+func start(ctx context.Context, px proxmox.Client, ref proxmox.Ref) error { return px.Start(ctx, ref) }
+
+func stop(ctx context.Context, px proxmox.Client, ref proxmox.Ref) error { return px.Stop(ctx, ref) }
+
+// shutdown은 운영체제가 shutdownTimeout 안에 꺼지지 않으면 UPSTREAM_TIMEOUT으로 끝난다. 강제로 끄지 않는다 (명세 powerVm).
+func shutdown(ctx context.Context, px proxmox.Client, ref proxmox.Ref) error {
+	wait, cancel := context.WithTimeout(ctx, shutdownTimeout)
+	defer cancel()
+	return px.Shutdown(wait, ref)
+}
+
+// Power는 전원 작업을 받는다 (명세 powerVm). key는 멱등 키다.
+func (s *Service) Power(ctx context.Context, key, id string, r PowerRequest) (job.Job, error) {
+	if err := checkPathID(id); err != nil {
+		return job.Job{}, err
+	}
+	plan, ok := powerPlans[r.Action]
+	if !ok {
+		reason := "invalid_format"
+		if r.Action == "" {
+			reason = "required"
+		}
+		return job.Job{}, job.Invalid("INVALID_REQUEST", job.Field{Field: "action", Reason: reason})
+	}
+	return s.jobs.Submit(ctx, key, fingerprint("vm.power", struct{ ID, Action string }{id, r.Action}), job.Spec{
+		Type:       "vm.power",
+		ResourceID: id,
+		Precheck:   func(ctx context.Context) error { return s.unlocked(ctx, id) },
+		Steps: []job.Step{{Stage: "running", Run: func(ctx context.Context) error {
+			// 접수와 실행 사이에 전원이 바뀌었을 수 있어서 지금 상태로 할 일을 고른다.
+			v, err := s.px.Find(ctx, id)
+			if err != nil {
+				return err
+			}
+			ops := plan.stopped
+			if v.Running {
+				ops = plan.running
+			}
+			for _, op := range ops {
+				if err := op(ctx, s.px, v.Ref); err != nil {
+					return err
+				}
+			}
+			return nil
+		}}},
+	})
+}
+
+// unlocked는 바꾸는 작업의 접수 전 검사다. VM이 없으면 RESOURCE_NOT_FOUND(닿지 않는 노드가 있으면 UPSTREAM_UNAVAILABLE),
+// Proxmox가 VM에 잠금을 걸었으면 INVALID_STATE다 (명세 powerVm).
+func (s *Service) unlocked(ctx context.Context, id string) error {
+	v, err := s.px.Find(ctx, id)
+	if err != nil {
+		return err
+	}
+	if v.Lock != "" {
+		return &job.Error{Code: "INVALID_STATE"}
+	}
+	return nil
+}
+
 // Get은 캐시 없이 Proxmox에 바로 물어 VM id의 지금 상태를 준다.
 func (s *Service) Get(ctx context.Context, id string) (State, error) {
 	if err := checkPathID(id); err != nil {
