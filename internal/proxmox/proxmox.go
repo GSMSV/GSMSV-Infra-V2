@@ -22,6 +22,10 @@ type VM struct {
 	Lock string
 	// Provisioned는 만들기를 끝까지 마쳤다는 표시가 VM에 있는지다.
 	Provisioned bool
+	// Pending은 다시 켜야 적용되는 설정 값(바꾼 vCPU·메모리)이 Proxmox에 남아 있는지다.
+	Pending bool
+	// Snapshots는 이 VM에 있는 스냅샷 이름이다. Proxmox에서 직접 만든 것도 들어 있다.
+	Snapshots []string
 }
 
 // Client는 Proxmox에 하는 동작이다. 오류는 규약 5.3의 code를 담은 *job.Error다.

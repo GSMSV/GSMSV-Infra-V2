@@ -2,8 +2,8 @@ package api_test
 
 import (
 	"context"
-	"maps"
 	"net/http"
+	"reflect"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -25,7 +25,12 @@ func vmAPI(px proxmox.Client) http.Handler {
 func TestGetVM(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		px := proxmox.NewFake("node-a", "node-b")
-		px.Put(proxmox.VM{Ref: proxmox.Ref{Node: "node-a", VMID: 101}, Name: vmID, Running: true, VCPU: 2, MemoryMB: 4096, DiskGB: 20, Provisioned: true})
+		running := proxmox.VM{
+			Ref: proxmox.Ref{Node: "node-a", VMID: 101}, Name: vmID, Running: true, VCPU: 2, MemoryMB: 4096, DiskGB: 20, Provisioned: true,
+			// Proxmox에서 직접 만든 스냅샷은 응답에 넣지 않는다.
+			Snapshots: []string{"before-upgrade", "snap-7qz3m8k2"},
+		}
+		px.Put(running)
 		// 노드끼리 VM 번호가 겹쳐도 이름으로 찾는다.
 		px.Put(proxmox.VM{Ref: proxmox.Ref{Node: "node-b", VMID: 101}, Name: "vm-2b3c4d5e6f7g", VCPU: 1, MemoryMB: 1024, DiskGB: 4, Lock: "clone"})
 		h := vmAPI(px)
@@ -35,14 +40,23 @@ func TestGetVM(t *testing.T) {
 		want := map[string]any{
 			"id": vmID, "node": "node-a", "vmid": float64(101), "power": "running",
 			"vcpu": float64(2), "memory_mb": float64(4096), "ssd_gb": float64(20),
-			"lock": nil, "provisioned": true, "observed_at": "2000-01-01T00:00:00Z",
+			"lock": nil, "provisioned": true, "restart_required": false, "snapshots": []any{"snap-7qz3m8k2"},
+			"observed_at": "2000-01-01T00:00:00Z",
 		}
-		if rec.Code != http.StatusOK || !maps.Equal(body, want) {
+		if rec.Code != http.StatusOK || !reflect.DeepEqual(body, want) {
 			t.Fatalf("got %d %v, want 200 %v", rec.Code, body, want)
 		}
 
+		// 바꾼 vCPU·메모리가 다시 켜기를 기다리면 restart_required다 (13.4).
+		running.Pending = true
+		px.Put(running)
+		if _, body := call(t, h, "GET", "/vms/"+vmID, authed(nil)); body["restart_required"] != true {
+			t.Fatalf("pending config: restart_required = %v, want true", body["restart_required"])
+		}
+
 		_, body = call(t, h, "GET", "/vms/vm-2b3c4d5e6f7g", authed(nil))
-		if body["node"] != "node-b" || body["power"] != "stopped" || body["lock"] != "clone" || body["provisioned"] != false {
+		if body["node"] != "node-b" || body["power"] != "stopped" || body["lock"] != "clone" || body["provisioned"] != false ||
+			!reflect.DeepEqual(body["snapshots"], []any{}) {
 			t.Fatalf("locked half-made vm: body = %v", body)
 		}
 

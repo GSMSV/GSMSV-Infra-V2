@@ -24,3 +24,18 @@ func TestIsVM(t *testing.T) {
 		}
 	}
 }
+
+func TestIsSnap(t *testing.T) {
+	for id, want := range map[string]bool{
+		"snap-7qz3m8k2":   true,
+		"snap-7qz3m8kl":   false, // l은 쓰지 않는 글자
+		"snap-7qz3m8k":    false, // 8자가 아니다
+		"before-upgrade":  false, // Proxmox에서 직접 만든 이름
+		"vm-k3m9x2p7q4ta": false, // 스냅샷이 아닌 자원
+		"":                false,
+	} {
+		if got := resourceid.IsSnap(id); got != want {
+			t.Errorf("IsSnap(%q) = %v, want %v", id, got, want)
+		}
+	}
+}
