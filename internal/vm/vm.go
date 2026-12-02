@@ -185,10 +185,38 @@ type State struct {
 	ObservedAt      time.Time `json:"observed_at"`
 }
 
+// checkPathID는 경로의 vm_id를 검사한다 (규약 2.1).
+func checkPathID(id string) error {
+	if !resourceid.IsVM(id) {
+		return job.Invalid("INVALID_RESOURCE_ID", job.Field{Field: "vm_id", Reason: "invalid_format"})
+	}
+	return nil
+}
+
+// Delete는 VM 지우기 작업을 받는다 (명세 deleteVm). key는 멱등 키다.
+func (s *Service) Delete(ctx context.Context, key, id string) (job.Job, error) {
+	if err := checkPathID(id); err != nil {
+		return job.Job{}, err
+	}
+	var ref proxmox.Ref
+	return s.jobs.Submit(ctx, key, fingerprint("vm.delete", id), job.Spec{
+		Type:       "vm.delete",
+		ResourceID: id,
+		// 없으면 404, 닿지 않는 노드가 있으면 503으로 접수 전에 답한다 (규약 2.1).
+		Precheck: func(ctx context.Context) error {
+			v, err := s.px.Find(ctx, id)
+			ref = v.Ref
+			return err
+		},
+		// 작업 도중 VM이 이미 사라졌어도 Delete가 nil이라 성공으로 끝난다 (명세 deleteVm).
+		Steps: []job.Step{{Stage: "running", Run: func(ctx context.Context) error { return s.px.Delete(ctx, ref, id) }}},
+	})
+}
+
 // Get은 캐시 없이 Proxmox에 바로 물어 VM id의 지금 상태를 준다.
 func (s *Service) Get(ctx context.Context, id string) (State, error) {
-	if !resourceid.IsVM(id) {
-		return State{}, job.Invalid("INVALID_RESOURCE_ID", job.Field{Field: "vm_id", Reason: "invalid_format"})
+	if err := checkPathID(id); err != nil {
+		return State{}, err
 	}
 	v, err := s.px.Find(ctx, id)
 	if err != nil {

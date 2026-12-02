@@ -49,6 +49,24 @@ func createVM(vms *vm.Service) http.HandlerFunc {
 	}
 }
 
+func deleteVM(vms *vm.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		key, err := idempotencyKey(r)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), syncTimeout)
+		defer cancel()
+		j, err := vms.Delete(ctx, key, r.PathValue("vm_id"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeAccepted(w, j)
+	}
+}
+
 // idempotencyKey는 명령형 작업 요청의 Idempotency-Key다. 없거나 형식이 틀리면 400이다 (규약 4.3).
 func idempotencyKey(r *http.Request) (string, error) {
 	k := r.Header.Get("Idempotency-Key")

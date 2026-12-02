@@ -193,7 +193,13 @@ func TestGetVMAnswersWithin8s(t *testing.T) {
 	})
 }
 
-func TestCreateVM(t *testing.T) {
+func del(t *testing.T, h http.Handler, key, id string) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+	return call(t, h, "DELETE", "/vms/"+id, authed(map[string]string{"Idempotency-Key": key}))
+}
+
+// TestVMFlow는 Server가 VM 한 대를 만들고 지우는 한 줄기다 (경계 6.8).
+func TestVMFlow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var logs bytes.Buffer
 		defer slog.SetDefault(slog.Default())
@@ -201,11 +207,11 @@ func TestCreateVM(t *testing.T) {
 		h := vmAPI(newFake())
 
 		rec, body := create(t, h, "op-7w8k9q0p1a2s", createBody(nil), nil)
-		stages, last := follow(t, h, accepted(t, rec, body, 0))
+		stages, created := follow(t, h, accepted(t, rec, body, 0))
 		// 명세 createVm의 단계 순서다.
 		want := []string{"queued", "cloning", "configuring", "booting", "networking"}
-		if !slices.Equal(stages, want) || last["status"] != "succeeded" || last["error"] != nil || last["type"] != "vm.create" || last["resource_id"] != vmID {
-			t.Fatalf("stages %v, last %v; want %v then succeeded", stages, last, want)
+		if !slices.Equal(stages, want) || created["status"] != "succeeded" || created["error"] != nil || created["type"] != "vm.create" || created["resource_id"] != vmID {
+			t.Fatalf("create: stages %v, last %v; want %v then succeeded", stages, created, want)
 		}
 
 		rec, st := call(t, h, "GET", "/vms/"+vmID, authed(nil))
@@ -219,12 +225,82 @@ func TestCreateVM(t *testing.T) {
 			t.Fatalf("GET after create: %d %v, want %v", rec.Code, st, wantVM)
 		}
 
+		rec, body = del(t, h, "op-8q4n6c3v2k7m", vmID)
+		delJob := accepted(t, rec, body, 0)
+		stages, deleted := follow(t, h, delJob)
+		// 명세: 만들기 밖의 작업은 queued → running이다.
+		if !slices.Equal(stages, []string{"queued", "running"}) || deleted["status"] != "succeeded" || deleted["type"] != "vm.delete" || deleted["resource_id"] != vmID {
+			t.Fatalf("delete: stages %v, last %v; want queued, running then succeeded", stages, deleted)
+		}
+		// 같은 키로 다시 보내면 새로 지우지 않고 처음 작업을 준다 (규약 4.3).
+		rec, body = del(t, h, "op-8q4n6c3v2k7m", vmID)
+		if rec.Code != http.StatusAccepted || body["job_id"] != delJob || body["status"] != "succeeded" {
+			t.Fatalf("delete again: %d %v, want 202 with succeeded job %s", rec.Code, body, delJob)
+		}
+		rec, body = call(t, h, "GET", "/vms/"+vmID, authed(nil))
+		wantError(t, rec, body, http.StatusNotFound, "RESOURCE_NOT_FOUND", false)
+
 		// password_hash는 해시여도 비밀값이라 로그·작업 상태에 넣지 않는다 (명세 createVm).
 		if !strings.Contains(logs.String(), "POST /vms") {
 			t.Fatalf("request log was not captured: %q", logs.String())
 		}
-		if strings.Contains(logs.String(), hash) || strings.Contains(fmt.Sprint(last), hash) {
+		if strings.Contains(logs.String(), hash) || strings.Contains(fmt.Sprint(created), hash) {
 			t.Fatal("password_hash leaked into logs or job state")
+		}
+	})
+}
+
+func TestDeleteVM(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		px := newFake()
+		px.Put(proxmox.VM{Ref: proxmox.Ref{Node: "node-a", VMID: 101}, Name: vmID, Running: true, VCPU: 2, MemoryMB: 4096, DiskGB: 20, Provisioned: true})
+		h := vmAPI(px)
+
+		rec, body := del(t, h, "op-1", vmID)
+		if _, last := follow(t, h, accepted(t, rec, body, 0)); last["status"] != "succeeded" {
+			t.Fatalf("delete: %v, want succeeded", last)
+		}
+		// Infra가 멱등 키 기억을 잃은 뒤 같은 지우기가 다시 오면 404다. Server는 이미 지워진 것으로 끝낸다 (명세 deleteVm).
+		rec, body = del(t, h, "op-2", vmID)
+		wantError(t, rec, body, http.StatusNotFound, "RESOURCE_NOT_FOUND", false)
+
+		px.SetDown("node-b", true)
+		rec, body = del(t, h, "op-3", "vm-3c4d5e6f7g8h")
+		wantError(t, rec, body, http.StatusServiceUnavailable, "UPSTREAM_UNAVAILABLE", true)
+		px.SetDown("node-b", false)
+
+		rec, body = del(t, h, "op-4", "vm-k3m9x2p7q4tl")
+		wantError(t, rec, body, http.StatusBadRequest, "INVALID_RESOURCE_ID", false)
+		wantFieldDetail(t, body, "vm_id", "invalid_format")
+		rec, body = del(t, h, "", vmID)
+		wantError(t, rec, body, http.StatusBadRequest, "INVALID_REQUEST", false)
+		wantFieldDetail(t, body, "Idempotency-Key", "required")
+
+		// 지우는 중에 노드가 닿지 않으면 작업이 재시도할 수 있는 실패로 끝난다.
+		px.Put(proxmox.VM{Ref: proxmox.Ref{Node: "node-b", VMID: 102}, Name: "vm-2b3c4d5e6f7g", VCPU: 1, MemoryMB: 1024, DiskGB: 4})
+		rec, body = del(t, h, "op-5", "vm-2b3c4d5e6f7g")
+		id := accepted(t, rec, body, 0)
+		px.SetDown("node-b", true)
+		_, last := follow(t, h, id)
+		if e := jobError(t, last); last["status"] != "failed" || last["stage"] != "running" || e["code"] != "UPSTREAM_UNAVAILABLE" || e["retryable"] != true {
+			t.Fatalf("delete on a lost node: %v, want failed UPSTREAM_UNAVAILABLE (retryable)", last)
+		}
+	})
+}
+
+func TestDeleteWhileCreating(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := vmAPI(newFake())
+		rec, body := create(t, h, "op-1", createBody(nil), nil)
+		created := accepted(t, rec, body, 0)
+		// 클론이 끝나기 전이라 Proxmox에 VM이 아직 없어도 404가 아니라 409다 (명세 deleteVm).
+		rec, body = del(t, h, "op-2", vmID)
+		wantError(t, rec, body, http.StatusConflict, "INVALID_STATE", false)
+
+		follow(t, h, created)
+		rec, body = del(t, h, "op-3", vmID)
+		if _, last := follow(t, h, accepted(t, rec, body, 0)); last["status"] != "succeeded" {
+			t.Fatalf("delete after create: %v, want succeeded", last)
 		}
 	})
 }
