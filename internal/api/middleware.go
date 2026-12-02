@@ -66,6 +66,7 @@ func withRequestID(next http.Handler) http.Handler {
 var deferredCodes = map[string][]string{
 	"POST /vms":               {"VMID_TAKEN", "NODE_CAPACITY", "TEMPLATE_NOT_FOUND", "DISK_SHRINK_NOT_ALLOWED", "GUEST_INIT_FAILED"},
 	"POST /vms/{vm_id}/power": {"NODE_CAPACITY"},
+	"PATCH /vms/{vm_id}/spec": {"NODE_CAPACITY"},
 }
 
 // fakeFail은 X-Fake-Fail에 적힌 code의 오류로 답한다. Server가 오류 처리를 시험할 때 쓴다.

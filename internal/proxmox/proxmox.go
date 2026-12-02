@@ -15,8 +15,10 @@ type Ref struct {
 type VM struct {
 	Ref
 	// Name은 Proxmox VM 이름이고, 자원 id(vm-…)와 같다 (규약 2.1).
-	Name     string
-	Running  bool
+	Name    string
+	Running bool
+	// VCPU·MemoryMB는 마지막으로 설정한 값이다. 켜진 VM에서 바꿔 적용을 기다리는 값이면 그 값이다
+	// (명세 VmState. Proxmox 설정 조회도 기본으로 적용 대기 값을 준다).
 	VCPU     int
 	MemoryMB int
 	// DiskGB는 루트 디스크 크기(GiB)다.
@@ -77,8 +79,12 @@ type Client interface {
 	Clone(ctx context.Context, ref Ref, image, name string) error
 	// Configure는 c를 넣고, 방화벽 규칙이 걸리도록 네트워크 장치의 방화벽 사용 표시를 켠다.
 	Configure(ctx context.Context, ref Ref, c Config) error
-	// ResizeDisk는 루트 디스크를 gb(GiB)로 늘린다. 지금보다 작으면 DISK_SHRINK_NOT_ALLOWED다.
+	// ResizeDisk는 루트 디스크를 gb(GiB)로 늘린다. 켜진 VM에서도 바로 늘어난다. 지금보다 작으면 DISK_SHRINK_NOT_ALLOWED,
+	// 저장소 자리가 모자라면 NODE_CAPACITY다.
 	ResizeDisk(ctx context.Context, ref Ref, gb int) error
+	// SetCPUMemory는 vCPU·메모리 설정을 바꾼다. 핫플러그를 쓰지 않아서 켜진 VM이면 적용 대기(VM.Pending)가 되고
+	// 다시 켤 때 적용된다. 꺼진 VM은 바로 들어간다.
+	SetCPUMemory(ctx context.Context, ref Ref, vcpu, memoryMB int) error
 	// Start는 VM을 켠다. 적용을 기다리던 설정 값이 이때 적용된다. 노드 자원이 모자라면 NODE_CAPACITY다.
 	Start(ctx context.Context, ref Ref) error
 	// Stop은 VM을 바로 끈다 (전원 플러그를 뽑는 것과 같다). 적용을 기다리던 설정 값은 끌 때 적용된다.

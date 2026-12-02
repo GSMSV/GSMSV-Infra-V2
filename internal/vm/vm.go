@@ -269,7 +269,10 @@ func (s *Service) Power(ctx context.Context, key, id string, r PowerRequest) (jo
 	return s.jobs.Submit(ctx, key, fingerprint("vm.power", struct{ ID, Action string }{id, r.Action}), job.Spec{
 		Type:       "vm.power",
 		ResourceID: id,
-		Precheck:   func(ctx context.Context) error { return s.unlocked(ctx, id) },
+		Precheck: func(ctx context.Context) error {
+			_, err := s.unlocked(ctx, id)
+			return err
+		},
 		Steps: []job.Step{{Stage: "running", Run: func(ctx context.Context) error {
 			// 접수와 실행 사이에 전원이 바뀌었을 수 있어서 지금 상태로 할 일을 고른다.
 			v, err := s.px.Find(ctx, id)
@@ -292,15 +295,85 @@ func (s *Service) Power(ctx context.Context, key, id string, r PowerRequest) (jo
 
 // unlocked는 바꾸는 작업의 접수 전 검사다. VM이 없으면 RESOURCE_NOT_FOUND(닿지 않는 노드가 있으면 UPSTREAM_UNAVAILABLE),
 // Proxmox가 VM에 잠금을 걸었으면 INVALID_STATE다 (명세 powerVm).
-func (s *Service) unlocked(ctx context.Context, id string) error {
+func (s *Service) unlocked(ctx context.Context, id string) (proxmox.VM, error) {
 	v, err := s.px.Find(ctx, id)
 	if err != nil {
-		return err
+		return v, err
 	}
 	if v.Lock != "" {
-		return &job.Error{Code: "INVALID_STATE"}
+		return v, &job.Error{Code: "INVALID_STATE"}
 	}
-	return nil
+	return v, nil
+}
+
+// ResizeRequest는 명세 VmSpecRequest다. 바꾸지 않는 칸은 nil이고, 값은 바꾼 뒤의 크기다.
+type ResizeRequest struct {
+	VCPU     *int `json:"vcpu"`
+	MemoryMB *int `json:"memory_mb"`
+	SSDGB    *int `json:"ssd_gb"`
+}
+
+// Resize는 사양 바꾸기 작업을 받는다 (명세 resizeVm). key는 멱등 키다.
+// 노드 자리·할당량은 Server가 판단한다. 받은 값을 넣고 노드는 옮기지 않는다.
+func (s *Service) Resize(ctx context.Context, key, id string, r ResizeRequest) (job.Job, error) {
+	if err := checkPathID(id); err != nil {
+		return job.Job{}, err
+	}
+	if r.VCPU == nil && r.MemoryMB == nil && r.SSDGB == nil {
+		return job.Job{}, &job.Error{Code: "INVALID_REQUEST"}
+	}
+	var bad []job.Field
+	for _, f := range []struct {
+		name string
+		v    *int
+	}{{"vcpu", r.VCPU}, {"memory_mb", r.MemoryMB}, {"ssd_gb", r.SSDGB}} {
+		if f.v != nil && *f.v < 1 {
+			bad = append(bad, job.Field{Field: f.name, Reason: "out_of_range"})
+		}
+	}
+	if bad != nil {
+		return job.Job{}, job.Invalid("INVALID_REQUEST", bad...)
+	}
+	return s.jobs.Submit(ctx, key, fingerprint("vm.resize", struct {
+		ID string
+		R  ResizeRequest
+	}{id, r}), job.Spec{
+		Type:       "vm.resize",
+		ResourceID: id,
+		Precheck: func(ctx context.Context) error {
+			v, err := s.unlocked(ctx, id)
+			if err == nil && r.SSDGB != nil && *r.SSDGB < v.DiskGB {
+				return &job.Error{Code: "DISK_SHRINK_NOT_ALLOWED"}
+			}
+			return err
+		},
+		Steps: []job.Step{{Stage: "running", Run: func(ctx context.Context) error {
+			v, err := s.px.Find(ctx, id)
+			if err != nil {
+				return err
+			}
+			// 실패하기 쉬운 디스크를 먼저 늘려서, 디스크에서 실패하면 아무것도 바뀌지 않게 한다.
+			// 실패해도 되돌리지 않는다. Server는 GET /vms/{vm_id}로 실제 사양을 읽는다 (명세 resizeVm).
+			if r.SSDGB != nil && *r.SSDGB > v.DiskGB {
+				if err := s.px.ResizeDisk(ctx, v.Ref, *r.SSDGB); err != nil {
+					return err
+				}
+			}
+			vcpu, mem := or(r.VCPU, v.VCPU), or(r.MemoryMB, v.MemoryMB)
+			if vcpu == v.VCPU && mem == v.MemoryMB {
+				return nil
+			}
+			return s.px.SetCPUMemory(ctx, v.Ref, vcpu, mem)
+		}}},
+	})
+}
+
+// or는 p가 가리키는 값이고, p가 nil이면 d다.
+func or(p *int, d int) int {
+	if p == nil {
+		return d
+	}
+	return *p
 }
 
 // Get은 캐시 없이 Proxmox에 바로 물어 VM id의 지금 상태를 준다.
