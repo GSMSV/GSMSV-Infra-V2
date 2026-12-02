@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -36,6 +37,20 @@ func (h hangingNode) NodeStatus(ctx context.Context, name string) (proxmox.NodeS
 		return proxmox.NodeStatus{}, ctx.Err()
 	}
 	return h.Fake.NodeStatus(ctx, name)
+}
+
+// stallOnce는 처음 불린 NodeStatus 하나만 ctx가 끝날 때까지 답하지 않는 Proxmox다.
+type stallOnce struct {
+	*proxmox.Fake
+	stalled atomic.Bool
+}
+
+func (s *stallOnce) NodeStatus(ctx context.Context, name string) (proxmox.NodeStatus, error) {
+	if s.stalled.CompareAndSwap(false, true) {
+		<-ctx.Done()
+		return proxmox.NodeStatus{}, ctx.Err()
+	}
+	return s.Fake.NodeStatus(ctx, name)
 }
 
 // 가짜 노드의 총량·실사용량은 명세 listNodes 예시 값이다.
@@ -145,6 +160,26 @@ func TestListNodesOffline(t *testing.T) {
 		rec, body = call(t, h, "GET", "/nodes?refresh=true", authed(nil))
 		if rec.Code != http.StatusOK || nodeItem(t, body, "node-a")["online"] != false || nodeItem(t, body, "node-b")["online"] != false {
 			t.Fatalf("all down: got %d %v, want 200 with every node offline", rec.Code, body)
+		}
+	})
+}
+
+func TestListNodesCanceledRequestNotCached(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := vmAPI(&stallOnce{Fake: newFake()})
+		ctx, cancel := context.WithCancel(context.Background())
+		req := httptest.NewRequestWithContext(ctx, "GET", "/nodes", nil)
+		for k, v := range authed(nil) {
+			req.Header.Set(k, v)
+		}
+		// 응답 전에 클라이언트가 끊는다.
+		time.AfterFunc(time.Second, cancel)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+
+		// 끊긴 요청 때문에 멈춘 노드가 다음 요청에서 offline으로 남지 않는다.
+		_, body := call(t, h, "GET", "/nodes", authed(nil))
+		if nodeItem(t, body, "node-a")["online"] != true || nodeItem(t, body, "node-b")["online"] != true {
+			t.Fatalf("after canceled request: %v, want every node online", body)
 		}
 	})
 }

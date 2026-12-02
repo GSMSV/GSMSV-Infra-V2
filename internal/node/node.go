@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math"
 	"regexp"
@@ -100,8 +101,12 @@ func (s *Service) List(ctx context.Context, refresh bool) []Status {
 		wg.Go(func() { out[i] = s.observe(ctx, name) })
 	}
 	wg.Wait()
+	// 요청이 끊겨 멈춘 관측은 노드 상태가 아니라서 캐시에 남기지 않는다. 시간 초과(답하지 않는 노드)는 남긴다.
+	keep := !errors.Is(ctx.Err(), context.Canceled)
 	for i := range out {
-		s.cache[out[i].Node] = out[i]
+		if keep {
+			s.cache[out[i].Node] = out[i]
+		}
 		// 클론 줄은 Infra 메모리의 값이라 캐시하지 않고 늘 지금 값을 준다.
 		out[i].CloneQueueLength = s.queue(out[i].Node)
 	}
