@@ -38,6 +38,12 @@ func powerVM(vms *vm.Service) http.HandlerFunc {
 	})
 }
 
+func resizeVM(vms *vm.Service) http.HandlerFunc {
+	return command(func(ctx context.Context, key string, r *http.Request, b vm.ResizeRequest) (job.Job, error) {
+		return vms.Resize(ctx, key, r.PathValue("vm_id"), b)
+	})
+}
+
 // command는 JSON 본문이 있는 명령형 작업 요청을 받아 202로 답한다. 멱등 키를 먼저 보고 본문을 T로 읽는다.
 func command[T any](submit func(ctx context.Context, key string, r *http.Request, body T) (job.Job, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

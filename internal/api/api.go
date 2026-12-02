@@ -48,6 +48,7 @@ func New(cfg Config) http.Handler {
 	mux.Handle("GET /vms/{vm_id}", getVM(cfg.VMs))
 	mux.Handle("DELETE /vms/{vm_id}", deleteVM(cfg.VMs))
 	mux.Handle("POST /vms/{vm_id}/power", powerVM(cfg.VMs))
+	mux.Handle("PATCH /vms/{vm_id}/spec", resizeVM(cfg.VMs))
 	mux.Handle("GET /nodes", listNodes(cfg.Nodes))
 	mux.Handle("GET /nodes/{node}/vms", listNodeVMs(cfg.Nodes))
 	var protected http.Handler = mux

@@ -79,6 +79,10 @@ curl -s "$BASE/vms/vm-k3m9x2p7q4ta" -H "$AUTH"
 curl -s -X POST "$BASE/vms/vm-k3m9x2p7q4ta/power" -H "$AUTH" -H 'Idempotency-Key: op-9q8w7e6r5t4y' \
   -H 'Content-Type: application/json' -d '{"action": "shutdown"}'
 
+# 사양 바꾸기. 보낸 칸만, 바꾼 뒤의 값으로. 켜진 VM의 vCPU·메모리는 다시 켤 때 적용되고 그동안 restart_required: true
+curl -s -X PATCH "$BASE/vms/vm-k3m9x2p7q4ta/spec" -H "$AUTH" -H 'Idempotency-Key: op-3e4r5t6y7v8p' \
+  -H 'Content-Type: application/json' -d '{"memory_mb": 8192, "ssd_gb": 40}'
+
 # 4. 지우기. 작업은 queued → running → succeeded. 같은 Idempotency-Key로 다시 보내면 같은 작업을 준다
 curl -s -X DELETE "$BASE/vms/vm-k3m9x2p7q4ta" -H "$AUTH" -H 'Idempotency-Key: op-8q4n6c3v2k7m'
 
@@ -106,5 +110,6 @@ curl -s "$BASE/nodes/node-a/vms" -H "$AUTH"
 |---|---|
 | `POST /vms` | `VMID_TAKEN`, `NODE_CAPACITY`, `TEMPLATE_NOT_FOUND`, `DISK_SHRINK_NOT_ALLOWED`, `GUEST_INIT_FAILED`. 만들다 만 VM은 지워진다 |
 | `POST /vms/{vm_id}/power` | `NODE_CAPACITY`. 켜기(`start`·`reboot`)에서 실패하고 VM은 꺼진 채로 남는다. 켜기가 없는 요청(`stop`·`shutdown`, 이미 켜진 VM의 `start`)은 실제처럼 그대로 성공한다 |
+| `PATCH /vms/{vm_id}/spec` | `NODE_CAPACITY`. 디스크 늘리기에서 실패하고 아무것도 바뀌지 않는다. 디스크를 늘리지 않는 요청은 실제처럼 그대로 성공한다 |
 
 `UPSTREAM_TIMEOUT`처럼 동기 오류이기도 한 code는 어느 요청에서든 바로 답한다 (규약 9장).

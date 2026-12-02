@@ -18,10 +18,10 @@ const (
 )
 
 // fakeFails는 가짜 동작이 X-Fake-Fail로 흉내 내는 code와 그 code로 실패하는 동작들이다.
-// 명령형 요청이 작업 오류로만 알리는 code들이다 (명세 createVm·powerVm).
+// 명령형 요청이 작업 오류로만 알리는 code들이다 (명세 createVm·powerVm·resizeVm).
 var fakeFails = map[string][]string{
 	"VMID_TAKEN":              {"clone"},
-	"NODE_CAPACITY":           {"clone", "start"},
+	"NODE_CAPACITY":           {"clone", "start", "resize"},
 	"TEMPLATE_NOT_FOUND":      {"clone"},
 	"DISK_SHRINK_NOT_ALLOWED": {"resize"},
 	"GUEST_INIT_FAILED":       {"guest_init"},
@@ -212,6 +212,14 @@ func (f *Fake) ResizeDisk(ctx context.Context, ref Ref, gb int) error {
 			return &job.Error{Code: "DISK_SHRINK_NOT_ALLOWED"}
 		}
 		v.DiskGB = gb
+		return nil
+	})
+}
+
+func (f *Fake) SetCPUMemory(ctx context.Context, ref Ref, vcpu, memoryMB int) error {
+	return f.change(ctx, "set_cpu_memory", ref, func(v *VM) error {
+		v.VCPU, v.MemoryMB = vcpu, memoryMB
+		v.Pending = v.Pending || v.Running
 		return nil
 	})
 }
