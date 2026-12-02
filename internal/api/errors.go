@@ -1,6 +1,11 @@
 package api
 
-import "net/http"
+import (
+	"log/slog"
+	"net/http"
+
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
+)
 
 // codeStatus는 규약 5.3의 오류 code 표다. code를 더할 때는 계약의 표에 먼저 더한다.
 var codeStatus = map[string]int{
@@ -41,7 +46,12 @@ func writeError(w http.ResponseWriter, r *http.Request, code string, details map
 	})
 }
 
-// fieldDetails는 잘못된 입력 하나를 웹 API 오류의 details.fields[](FieldErrorDetail)와 같은 모양으로 담는다 (규약 5.1).
-func fieldDetails(field, reason string) map[string]any {
-	return map[string]any{"fields": []map[string]string{{"field": field, "reason": reason}}}
+// writeErr는 err를 오류 본문으로 답한다. code 표에 없는 오류는 INTERNAL로 답하고 원인을 로그에 남긴다.
+func writeErr(w http.ResponseWriter, r *http.Request, err error) {
+	e := job.Cause(err)
+	if _, ok := codeStatus[e.Code]; !ok || e.Code == "INTERNAL" {
+		slog.Error("internal error", "err", err, "request_id", requestID(r.Context()))
+		e = &job.Error{Code: "INTERNAL"}
+	}
+	writeError(w, r, e.Code, e.Details)
 }

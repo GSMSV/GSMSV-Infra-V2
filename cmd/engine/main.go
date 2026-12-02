@@ -15,6 +15,8 @@ import (
 
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/api"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/proxmox"
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/vm"
 )
 
 func main() {
@@ -69,6 +71,9 @@ func run() error {
 	return srv.Shutdown(shutdownCtx)
 }
 
+// fakeNodes는 가짜 모드가 맡는 Proxmox 노드다. 이름은 명세 예시를 따랐다.
+var fakeNodes = []string{"node-a", "node-b"}
+
 // fakeHandler는 가짜 모드의 내부 API다. 가짜 외부 시스템은 언제나 닿는다.
 func fakeHandler(secret string) http.Handler {
 	up := func(context.Context) error { return nil }
@@ -78,5 +83,6 @@ func fakeHandler(secret string) http.Handler {
 		Checks: map[string]func(context.Context) error{"proxmox": up, "gateway": up, "caddy": up, "kubernetes": up},
 		Fake:   true,
 		Jobs:   job.NewManager(time.Now),
+		VMs:    vm.New(proxmox.NewFake(fakeNodes...)),
 	})
 }

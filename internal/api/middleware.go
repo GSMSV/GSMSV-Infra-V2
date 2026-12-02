@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"regexp"
 	"time"
+
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
 )
 
 var requestIDPattern = regexp.MustCompile(`^req-[A-Za-z0-9_-]{1,64}$`)
@@ -65,7 +67,7 @@ func fakeFail(next http.Handler) http.Handler {
 			return
 		}
 		if _, ok := codeStatus[code]; !ok {
-			writeError(w, r, "INVALID_REQUEST", fieldDetails("X-Fake-Fail", "unknown_code"))
+			writeErr(w, r, job.Invalid("INVALID_REQUEST", job.Field{Field: "X-Fake-Fail", Reason: "unknown_code"}))
 			return
 		}
 		writeError(w, r, code, nil)
