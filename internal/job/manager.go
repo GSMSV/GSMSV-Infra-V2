@@ -126,6 +126,18 @@ func (m *Manager) prior(key, fingerprint, resourceID string) (Job, bool, error) 
 	return Job{}, false, nil
 }
 
+// Unfinished는 resourceID에 끝나지 않은 작업이 있는지 본다. types를 주면 그 종류의 작업만 본다.
+func (m *Manager) Unfinished(resourceID string, types ...string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.jobs {
+		if e.job.ResourceID == resourceID && !e.job.Status.done() && (len(types) == 0 || slices.Contains(types, e.job.Type)) {
+			return true
+		}
+	}
+	return false
+}
+
 // Waiting은 이름이 prefix로 시작하는 줄들에서 차례를 기다리는 작업 수다.
 // 줄마다 맨 앞([0], 지금 첫 단계를 하는 작업)은 세지 않는다.
 func (m *Manager) Waiting(prefix string) int {
