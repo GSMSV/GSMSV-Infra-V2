@@ -44,7 +44,7 @@ export GSMSV_INFRA_SHARED_SECRET="$(openssl rand -hex 32)"
 GSMSV_INFRA_FAKE=true GSMSV_INFRA_ADDR=127.0.0.1:8080 GSMSV_INFRA_INTERNAL_CIDR=192.0.2.0/24 go run ./cmd/engine
 ```
 
-가짜 Proxmox와 가짜 게이트웨이는 메모리에만 있다. 엔진을 다시 띄우면 VM, 작업 기록, 포트 규칙이 모두 사라진다.
+가짜 Proxmox·게이트웨이·Caddy는 메모리에만 있다. 엔진을 다시 띄우면 VM, 작업 기록, 포트 규칙, HTTPS 라우트가 모두 사라진다.
 
 - 맡은 노드는 `node-a`, `node-b`다. 다른 노드 이름은 400이다
 - 모든 노드에 모든 이미지(`image`)의 템플릿이 있다. 템플릿 디스크가 4GiB라서 `ssd_gb`가 4보다 작으면 작업이 `DISK_SHRINK_NOT_ALLOWED`로 실패한다
@@ -136,6 +136,17 @@ curl -s -X PUT "$BASE/network/vms/vm-k3m9x2p7q4ta/firewall" -H "$AUTH" \
 ```
 
 가짜 방화벽은 켜짐 여부와 규칙 목록만 기억하고 패킷은 거르지 않는다. 규칙은 지연 없이 바로 들어간다 (동기 응답이 8초를 넘지 않게). VM을 만들거나 지우는 작업이 끝나지 않았으면 409 `INVALID_STATE`다.
+
+#### HTTPS 라우트
+
+활성 도메인 연결 전체를 보내면 Caddy 사용자 라우트를 그 목록으로 한 번에 바꾼다. 200 `{ applied: true }`이고, 빈 목록이면 사용자 라우트를 모두 뺀다.
+
+```bash
+curl -s -X PUT "$BASE/https/routes" -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"routes": [{"id": "domain-4k8m2q9t", "host": "my-app.example.com", "upstream": "192.0.2.23:8080"}]}'
+```
+
+가짜 Caddy는 라우트를 기억만 하고 요청은 넘기지 않는다. `host`는 소문자 도메인 이름이어야 하고 IP·와일드카드(`*.`)는 400이다. `upstream`은 `IP:포트`이고, 루프백·링크 로컬처럼 밖으로 열면 안 되는 주소는 400이다.
 
 #### 오류 흉내 (`X-Fake-Fail`)
 

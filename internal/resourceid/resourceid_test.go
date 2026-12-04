@@ -69,3 +69,18 @@ func TestIsPort(t *testing.T) {
 		}
 	}
 }
+
+func TestIsDomain(t *testing.T) {
+	for id, want := range map[string]bool{
+		"domain-4k8m2q9t":   true,
+		"domain-4k8m2q9l":   false, // l은 쓰지 않는 글자
+		"domain-4k8m2q9":    false, // 8자가 아니다
+		"domain-4k8m2q9t\n": false, // 끝에 줄바꿈
+		"port-5q8w3n7z":     false, // 도메인 연결이 아닌 자원
+		"":                  false,
+	} {
+		if got := resourceid.IsDomain(id); got != want {
+			t.Errorf("IsDomain(%q) = %v, want %v", id, got, want)
+		}
+	}
+}

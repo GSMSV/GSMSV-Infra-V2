@@ -15,12 +15,14 @@ import (
 	"time"
 
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/api"
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/caddy"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/firewall"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/gateway"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/node"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/ports"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/proxmox"
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/routes"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/vm"
 )
 
@@ -103,5 +105,6 @@ func fakeHandler(secret string, internal netip.Prefix) http.Handler {
 		Nodes:    node.New(px, vms.CloneQueue, time.Now),
 		Firewall: firewall.New(px, jobs),
 		Ports:    ports.New(gateway.NewFake(), internal),
+		Routes:   routes.New(caddy.NewFake()),
 	})
 }
