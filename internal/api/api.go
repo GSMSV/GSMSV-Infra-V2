@@ -54,7 +54,9 @@ func New(cfg Config) http.Handler {
 	mux.Handle("PATCH /vms/{vm_id}/spec", resizeVM(cfg.VMs))
 	mux.Handle("GET /nodes", listNodes(cfg.Nodes))
 	mux.Handle("GET /nodes/{node}/vms", listNodeVMs(cfg.Nodes))
-	mux.Handle("PUT /network/vms/{vm_id}/firewall", syncFirewall(cfg.Firewall))
+	mux.Handle("PUT /network/vms/{vm_id}/firewall", syncHandler(func(ctx context.Context, r *http.Request, b firewall.Request) (firewall.Result, error) {
+		return cfg.Firewall.Sync(ctx, r.PathValue("vm_id"), b)
+	}))
 	var protected http.Handler = mux
 	if cfg.Fake {
 		protected = fakeFail(mux)
