@@ -122,8 +122,9 @@ func (s *Service) check(vm string, r Request) ([]gateway.PortRule, error) {
 		add("internal_ip", "required")
 	case err != nil || !ip.Is4():
 		add("internal_ip", "invalid_format")
-	case !s.internal.Contains(ip):
-		// 대역 밖이면 공인 포트가 VM이 아닌 곳(관리망 등)으로 넘어간다.
+	case len(r.Ports) > 0 && !s.internal.Contains(ip):
+		// 대역 밖이면 공인 포트가 VM이 아닌 곳(관리망 등)으로 넘어간다. 비우는 요청은 넘길 것이 없어서 보지 않는다.
+		// 대역 설정이 바뀐 뒤 지운 VM의 규칙이 남으면, 그 IP를 다시 받은 VM의 포트가 열린다.
 		add("internal_ip", "out_of_range")
 	}
 	if r.Ports == nil {

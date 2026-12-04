@@ -47,15 +47,6 @@ func putFirewall(t *testing.T, h http.Handler, id, body string) (*httptest.Respo
 	return send(t, h, "PUT", "/network/vms/"+id+"/firewall", authed(nil), body)
 }
 
-// wantSynced는 200 FirewallSyncResult인지 확인한다.
-func wantSynced(t *testing.T, rec *httptest.ResponseRecorder, body map[string]any, added, removed int) {
-	t.Helper()
-	want := map[string]any{"applied": true, "added": float64(added), "removed": float64(removed)}
-	if rec.Code != http.StatusOK || !reflect.DeepEqual(body, want) {
-		t.Fatalf("got %d %v, want 200 %v", rec.Code, body, want)
-	}
-}
-
 // wantFirewall은 Proxmox에 있는 VM 방화벽이 want인지 확인한다.
 func wantFirewall(t *testing.T, px proxmox.Client, want proxmox.Firewall) {
 	t.Helper()
@@ -338,32 +329,6 @@ func (g gatedFirewall) Firewall(ctx context.Context, ref proxmox.Ref) (proxmox.F
 		}
 	}
 	return g.Fake.Firewall(ctx, ref)
-}
-
-// pending은 goroutine에서 보낸 요청이다. 끝나면 done이 닫힌다. goroutine 안에서는 t.Fatal을 쓸 수 없어서 응답 기록만 받는다.
-type pending struct {
-	rec  *httptest.ResponseRecorder
-	done chan struct{}
-}
-
-func putAsync(h http.Handler, path, body string) pending {
-	p := pending{httptest.NewRecorder(), make(chan struct{})}
-	go func() {
-		defer close(p.done)
-		req := httptest.NewRequest("PUT", path, strings.NewReader(body))
-		req.Header.Set("X-Internal-Secret", secret)
-		h.ServeHTTP(p.rec, req)
-	}()
-	return p
-}
-
-func (p pending) finished() bool {
-	select {
-	case <-p.done:
-		return true
-	default:
-		return false
-	}
 }
 
 func TestSyncFirewallOneAtATimePerVM(t *testing.T) {

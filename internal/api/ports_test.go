@@ -179,7 +179,7 @@ func TestSyncPortsRejects(t *testing.T) {
 		{"ipv6 internal_ip", portsBody("2001:db8::1"), "internal_ip", "invalid_format"},
 		{"mapped internal_ip", portsBody("::ffff:192.0.2.23"), "internal_ip", "invalid_format"},
 		{"short internal_ip", portsBody("192.0.2"), "internal_ip", "invalid_format"},
-		{"internal_ip outside range", portsBody("198.51.100.23"), "internal_ip", "out_of_range"},
+		{"internal_ip outside range", portsBody("198.51.100.23", ok), "internal_ip", "out_of_range"},
 		{"no ports", `{"internal_ip":"192.0.2.23"}`, "ports", "required"},
 		{"null ports", `{"internal_ip":"192.0.2.23","ports":null}`, "ports", "required"},
 		{"no id", portsBody("192.0.2.23", drop("id")), "ports[0].id", "required"},
@@ -337,4 +337,20 @@ func TestSyncPortsWaitingTimesOut(t *testing.T) {
 			t.Fatal("first request did not finish after the gateway answered")
 		}
 	})
+}
+
+func TestSyncPortsClearOutsideRange(t *testing.T) {
+	gw := gateway.NewFake()
+	rec, body := putPorts(t, portsAPI(gw), vmID, portsBody("192.0.2.23", specPorts...))
+	wantSynced(t, rec, body, 2, 0)
+
+	// 엔진의 내부 대역 설정이 바뀐 뒤에 VM을 지워도 그 VM의 규칙은 지워진다. 남으면 그 IP를 다시 받은 VM의 포트가 열린다.
+	moved := api.New(api.Config{Secret: secret, Fake: true, Jobs: job.NewManager(time.Now), Ports: ports.New(gw, netip.MustParsePrefix("198.51.100.0/24"))})
+	rec, body = putPorts(t, moved, vmID, portsBody("192.0.2.23"))
+	wantSynced(t, rec, body, 0, 2)
+	wantPorts(t, gw)
+	// 넣을 규칙이 있으면 대역 밖은 여전히 400이다.
+	rec, body = putPorts(t, moved, vmID, portsBody("192.0.2.23", specPorts...))
+	wantError(t, rec, body, http.StatusBadRequest, "INVALID_REQUEST", false)
+	wantFieldDetail(t, body, "internal_ip", "out_of_range")
 }

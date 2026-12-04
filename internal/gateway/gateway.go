@@ -23,6 +23,7 @@ type PortRule struct {
 // Client는 게이트웨이에 하는 동작이다. 오류는 규약 5.3의 code를 담은 *job.Error다.
 type Client interface {
 	// Ports는 Infra가 넣은 포트포워딩 규칙 전부다 (모든 VM). 사람이 게이트웨이에서 직접 넣은 규칙은 넣지 않는다.
+	// 값은 AddPort로 넣은 값과 ==로 같아야 한다. 다르면 맞출 때마다 규칙을 지우고 다시 넣어 연결이 끊긴다.
 	Ports(ctx context.Context) ([]PortRule, error)
 	// AddPort는 r을 넣는다.
 	AddPort(ctx context.Context, r PortRule) error

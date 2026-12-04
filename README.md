@@ -33,7 +33,7 @@ GSMSV v2에서 Proxmox·Kubernetes를 다루는 실행 엔진(Go)이다. 아직 
 | `GSMSV_INFRA_ADDR` | 요청을 받을 주소 (`호스트:포트`) |
 | `GSMSV_INFRA_SHARED_SECRET` | Server와 나눠 가진 서비스 사이 인증 시크릿. 저장소·이슈·PR에 쓰지 않는다 |
 | `GSMSV_INFRA_FAKE` | `true`면 가짜 모드. 아직 가짜 모드만 있어서 `true`가 아니면 시작하지 않는다 |
-| `GSMSV_INFRA_INTERNAL_CIDR` | VM 내부 IP 대역 (IPv4, 예 `192.0.2.0/24`). `POST /vms`와 `PUT /network/vms/{vm_id}/ports`의 `internal_ip`가 이 대역 밖이면 400이다. Server의 IP 대역과 같게 둔다 |
+| `GSMSV_INFRA_INTERNAL_CIDR` | VM 내부 IP 대역 (IPv4, 예 `192.0.2.0/24`). `POST /vms`의 `internal_ip`, 넣을 규칙이 있는 `PUT /network/vms/{vm_id}/ports`의 `internal_ip`가 이 대역 밖이면 400이다. Server의 IP 대역과 같게 둔다 |
 
 ### 가짜 모드
 

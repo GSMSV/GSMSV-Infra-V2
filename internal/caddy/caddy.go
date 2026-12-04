@@ -17,5 +17,8 @@ type Route struct {
 type Client interface {
 	// SetRoutes는 사용자 라우트 전체를 routes로 한 번에 바꾼다. routes의 순서대로 캐치올 라우트보다 앞에 둔다.
 	// 실패하면 이전 설정이 그대로 남아야 한다 (명세 syncHttpsRoutes).
+	// routes가 지금 설정과 같으면 Caddy를 다시 불러오지 않아야 한다. 다시 불러오면 프록시 중인 WebSocket이 끊기는데,
+	// Server는 같은 목록을 주기적으로 다시 보낸다 (규약 7장).
+	// shortcut: 지금은 클라이언트가 지킬 일로 둔다. Caddy의 POST /load는 같은 설정이면 다시 불러오지 않는다. 그 길을 쓰지 않으면 서비스에서 지금 라우트와 비교한다
 	SetRoutes(ctx context.Context, routes []Route) error
 }
