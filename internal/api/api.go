@@ -10,6 +10,7 @@ import (
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/firewall"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/node"
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/ports"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/vm"
 )
 
@@ -34,6 +35,8 @@ type Config struct {
 	Nodes *node.Service
 	// Firewall은 VM 방화벽 맞추기가 부르는 방화벽 서비스다.
 	Firewall *firewall.Service
+	// Ports는 VM 포트 집합 맞추기가 부르는 포트 서비스다.
+	Ports *ports.Service
 }
 
 // opaqueIDPattern은 job_id와 Idempotency-Key의 모양이다 (명세 JobId·IdempotencyKey).
@@ -54,6 +57,9 @@ func New(cfg Config) http.Handler {
 	mux.Handle("PATCH /vms/{vm_id}/spec", resizeVM(cfg.VMs))
 	mux.Handle("GET /nodes", listNodes(cfg.Nodes))
 	mux.Handle("GET /nodes/{node}/vms", listNodeVMs(cfg.Nodes))
+	mux.Handle("PUT /network/vms/{vm_id}/ports", syncHandler(func(ctx context.Context, r *http.Request, b ports.Request) (ports.Result, error) {
+		return cfg.Ports.Sync(ctx, r.PathValue("vm_id"), b)
+	}))
 	mux.Handle("PUT /network/vms/{vm_id}/firewall", syncHandler(func(ctx context.Context, r *http.Request, b firewall.Request) (firewall.Result, error) {
 		return cfg.Firewall.Sync(ctx, r.PathValue("vm_id"), b)
 	}))

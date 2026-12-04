@@ -54,3 +54,18 @@ func TestIsFirewallRule(t *testing.T) {
 		}
 	}
 }
+
+func TestIsPort(t *testing.T) {
+	for id, want := range map[string]bool{
+		"port-5q8w3n7z":   true,
+		"port-5q8w3n7l":   false, // l은 쓰지 않는 글자
+		"port-5q8w3n7":    false, // 8자가 아니다
+		"port-5q8w3n7z\n": false, // 끝에 줄바꿈
+		"fwrule-7m3k9p2x": false, // 포트포워딩이 아닌 자원
+		"":                false,
+	} {
+		if got := resourceid.IsPort(id); got != want {
+			t.Errorf("IsPort(%q) = %v, want %v", id, got, want)
+		}
+	}
+}

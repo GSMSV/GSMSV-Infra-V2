@@ -33,7 +33,7 @@ GSMSV v2에서 Proxmox·Kubernetes를 다루는 실행 엔진(Go)이다. 아직 
 | `GSMSV_INFRA_ADDR` | 요청을 받을 주소 (`호스트:포트`) |
 | `GSMSV_INFRA_SHARED_SECRET` | Server와 나눠 가진 서비스 사이 인증 시크릿. 저장소·이슈·PR에 쓰지 않는다 |
 | `GSMSV_INFRA_FAKE` | `true`면 가짜 모드. 아직 가짜 모드만 있어서 `true`가 아니면 시작하지 않는다 |
-| `GSMSV_INFRA_INTERNAL_CIDR` | VM 내부 IP 대역 (IPv4, 예 `192.0.2.0/24`). `POST /vms`의 `internal_ip`가 이 대역 밖이면 400이다. Server의 IP 대역과 같게 둔다 |
+| `GSMSV_INFRA_INTERNAL_CIDR` | VM 내부 IP 대역 (IPv4, 예 `192.0.2.0/24`). `POST /vms`와 `PUT /network/vms/{vm_id}/ports`의 `internal_ip`가 이 대역 밖이면 400이다. Server의 IP 대역과 같게 둔다 |
 
 ### 가짜 모드
 
@@ -44,7 +44,7 @@ export GSMSV_INFRA_SHARED_SECRET="$(openssl rand -hex 32)"
 GSMSV_INFRA_FAKE=true GSMSV_INFRA_ADDR=127.0.0.1:8080 GSMSV_INFRA_INTERNAL_CIDR=192.0.2.0/24 go run ./cmd/engine
 ```
 
-가짜 Proxmox는 메모리에만 있다. 엔진을 다시 띄우면 VM과 작업 기록이 모두 사라진다.
+가짜 Proxmox와 가짜 게이트웨이는 메모리에만 있다. 엔진을 다시 띄우면 VM, 작업 기록, 포트 규칙이 모두 사라진다.
 
 - 맡은 노드는 `node-a`, `node-b`다. 다른 노드 이름은 400이다
 - 모든 노드에 모든 이미지(`image`)의 템플릿이 있다. 템플릿 디스크가 4GiB라서 `ssd_gb`가 4보다 작으면 작업이 `DISK_SHRINK_NOT_ALLOWED`로 실패한다
@@ -99,6 +99,24 @@ curl -s "$BASE/nodes" -H "$AUTH"
 # 그 노드에 실제로 있는 VM. 캐시를 쓰지 않는다. 맡지 않은 노드는 404
 curl -s "$BASE/nodes/node-a/vms" -H "$AUTH"
 ```
+
+#### 포트포워딩
+
+선언형 맞추기라 멱등 키 없이 동기로 200을 답한다. 본문은 이 VM의 포트 규칙 전체다. 값이 모두 같은 규칙은 그대로 두고, 값이 바뀐 규칙은 지우고 다시 넣는다 (`removed`·`added`에 하나씩 센다). VM이 아직 없어도 규칙은 들어간다.
+
+```bash
+# 규칙 셋을 넣는다. 200 { applied: true, added: 2, removed: 0 }
+curl -s -X PUT "$BASE/network/vms/vm-k3m9x2p7q4ta/ports" -H "$AUTH" \
+  -H 'Content-Type: application/json' -d '{"internal_ip": "192.0.2.23", "ports": [
+  {"id": "port-5q8w3n7z", "external": 40001, "internal": 22, "protocol": "tcp", "allowed_source": null},
+  {"id": "port-2x7c5v9b", "external": 40002, "internal": 8080, "protocol": "tcp", "allowed_source": "203.0.113.0/24"}]}'
+
+# 모두 지운다 (VM을 지울 때)
+curl -s -X PUT "$BASE/network/vms/vm-k3m9x2p7q4ta/ports" -H "$AUTH" \
+  -H 'Content-Type: application/json' -d '{"internal_ip": "192.0.2.23", "ports": []}'
+```
+
+가짜 게이트웨이는 규칙을 기억만 하고 패킷은 넘기지 않는다. 다른 VM의 규칙이 쓰는 외부 포트를 보내면 프로토콜이 달라도 409 `PORT_TAKEN`이고 아무것도 바뀌지 않는다.
 
 #### 방화벽
 

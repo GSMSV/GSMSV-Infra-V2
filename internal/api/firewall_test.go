@@ -346,11 +346,11 @@ type pending struct {
 	done chan struct{}
 }
 
-func putFirewallAsync(h http.Handler, id, body string) pending {
+func putAsync(h http.Handler, path, body string) pending {
 	p := pending{httptest.NewRecorder(), make(chan struct{})}
 	go func() {
 		defer close(p.done)
-		req := httptest.NewRequest("PUT", "/network/vms/"+id+"/firewall", strings.NewReader(body))
+		req := httptest.NewRequest("PUT", path, strings.NewReader(body))
 		req.Header.Set("X-Internal-Secret", secret)
 		h.ServeHTTP(p.rec, req)
 	}()
@@ -375,10 +375,10 @@ func TestSyncFirewallOneAtATimePerVM(t *testing.T) {
 		h := vmAPI(g)
 		body := firewallBody(true, specRules[0])
 
-		first := putFirewallAsync(h, vmID, body)
+		first := putAsync(h, "/network/vms/"+vmID+"/firewall", body)
 		synctest.Wait()
-		second := putFirewallAsync(h, vmID, body)
-		other := putFirewallAsync(h, "vm-2b3c4d5e6f7g", body)
+		second := putAsync(h, "/network/vms/"+vmID+"/firewall", body)
+		other := putAsync(h, "/network/vms/vm-2b3c4d5e6f7g/firewall", body)
 		synctest.Wait()
 		// 같은 VM의 둘째 요청은 첫째가 끝나기를 기다리고, 다른 VM의 요청은 막히지 않는다.
 		if len(g.entered) != 2 || !other.finished() || other.rec.Code != http.StatusOK || first.finished() || second.finished() {
@@ -406,7 +406,7 @@ func TestSyncFirewallWaitingTimesOut(t *testing.T) {
 		putVM(fake, true)
 		g := gatedFirewall{Fake: fake, entered: make(chan int, 10), release: make(chan struct{}), stubborn: true}
 		h := vmAPI(g)
-		first := putFirewallAsync(h, vmID, firewallBody(true))
+		first := putAsync(h, "/network/vms/"+vmID+"/firewall", firewallBody(true))
 		synctest.Wait()
 
 		// 앞 요청이 끝나지 않으면 기다리다 8초 안에 504로 답한다 (규약 6장).
@@ -426,7 +426,7 @@ func TestSyncFirewallWaitingTimesOut(t *testing.T) {
 		if !first.finished() {
 			t.Fatal("first request did not finish after release")
 		}
-		third := putFirewallAsync(h, vmID, firewallBody(true))
+		third := putAsync(h, "/network/vms/"+vmID+"/firewall", firewallBody(true))
 		synctest.Wait()
 		g.release <- struct{}{}
 		synctest.Wait()
