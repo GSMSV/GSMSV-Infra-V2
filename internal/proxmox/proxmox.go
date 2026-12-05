@@ -61,6 +61,29 @@ type Config struct {
 	PasswordHash string
 }
 
+// FirewallRule은 VM 방화벽 규칙 하나다. 값은 명세 FirewallRule의 값 그대로다 (action은 accept·drop·reject,
+// direction은 in·out, protocol은 tcp·udp·icmp). 가상화 서버의 값으로 바꾸는 일은 실제 클라이언트가 한다.
+// direction이 out이면 Source는 가상화 서버 규칙의 dest가 된다.
+type FirewallRule struct {
+	// ID는 fwrule-… 자원 id다.
+	ID        string
+	Action    string
+	Direction string
+	Protocol  string
+	// DPort는 단일 포트나 `시작:끝` 범위다. 비어 있으면 모든 포트이고, icmp는 늘 비어 있다.
+	DPort string
+	// Source는 상대편 IP 또는 CIDR이다. 비어 있으면 모든 주소다.
+	Source string
+}
+
+// Firewall은 VM 방화벽의 지금 상태다.
+type Firewall struct {
+	Enabled bool
+	// Rules는 Infra가 넣은 규칙(fwrule- id가 있는 것)이고, 앞에 있는 것부터 검사한다.
+	// 사람이 Proxmox에서 직접 넣은 규칙은 넣지 않고 건드리지도 않는다.
+	Rules []FirewallRule
+}
+
 // Client는 Proxmox에 하는 동작이다. 오류는 규약 5.3의 code를 담은 *job.Error다.
 type Client interface {
 	// Nodes는 이 엔진이 맡은 노드 이름이다.
@@ -100,4 +123,13 @@ type Client interface {
 	// Delete는 ref 자리의 VM 이름이 name일 때만 끄고, 디스크·스냅샷·cloud-init 데이터와 함께 지운다.
 	// 자리가 비었거나 다른 VM이면 아무것도 하지 않고 nil이다. 여러 번 불러도 같다.
 	Delete(ctx context.Context, ref Ref, name string) error
+	// Firewall은 ref VM 방화벽의 지금 상태다.
+	Firewall(ctx context.Context, ref Ref) (Firewall, error)
+	// SetFirewallEnabled는 VM 방화벽을 켜거나 끄고, 기본 정책을 들어오는 쪽·나가는 쪽 모두 ACCEPT로 둔다.
+	// 가상화 서버의 기본값은 들어오는 쪽이 DROP이라 규칙 하나만 넣어도 포트포워딩으로 들어오는 연결이 끊긴다 (명세 syncVmFirewall).
+	SetFirewallEnabled(ctx context.Context, ref Ref, enabled bool) error
+	// AddFirewallRule은 r을 Firewall.Rules의 pos번째(0부터) 자리에 넣는다. pos가 규칙 수 이상이면 맨 끝이다.
+	AddFirewallRule(ctx context.Context, ref Ref, pos int, r FirewallRule) error
+	// DeleteFirewallRule은 id인 규칙을 지운다. 없으면 아무것도 하지 않는다.
+	DeleteFirewallRule(ctx context.Context, ref Ref, id string) error
 }

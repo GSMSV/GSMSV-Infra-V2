@@ -100,6 +100,25 @@ curl -s "$BASE/nodes" -H "$AUTH"
 curl -s "$BASE/nodes/node-a/vms" -H "$AUTH"
 ```
 
+#### 방화벽
+
+선언형 맞추기라 멱등 키 없이 동기로 200을 답한다. 본문은 이 VM의 규칙 전체이고, 같은 본문을 다시 보내면 `added`·`removed`가 0이다. 목록에 없는 규칙은 지워진다.
+
+```bash
+# 규칙 셋을 넣는다. 200 { applied: true, added: 3, removed: 0 }
+curl -s -X PUT "$BASE/network/vms/vm-k3m9x2p7q4ta/firewall" -H "$AUTH" \
+  -H 'Content-Type: application/json' -d '{"enabled": true, "rules": [
+  {"id": "fwrule-7m3k9p2x", "action": "accept", "direction": "in", "protocol": "tcp", "dport": "80", "source": "203.0.113.0/24"},
+  {"id": "fwrule-4n8q2w6z", "action": "accept", "direction": "in", "protocol": "tcp", "dport": "8000:8100", "source": null},
+  {"id": "fwrule-9c3v5b7x", "action": "drop", "direction": "in", "protocol": "icmp", "dport": null, "source": null}]}'
+
+# 모두 지운다 (VM을 지울 때). VM이 이미 없어도 이 본문은 200이다
+curl -s -X PUT "$BASE/network/vms/vm-k3m9x2p7q4ta/firewall" -H "$AUTH" \
+  -H 'Content-Type: application/json' -d '{"enabled": false, "rules": []}'
+```
+
+가짜 방화벽은 켜짐 여부와 규칙 목록만 기억하고 패킷은 거르지 않는다. 규칙은 지연 없이 바로 들어간다 (동기 응답이 8초를 넘지 않게). VM을 만들거나 지우는 작업이 끝나지 않았으면 409 `INVALID_STATE`다.
+
 #### 오류 흉내 (`X-Fake-Fail`)
 
 요청 헤더에 `X-Fake-Fail: {code}`를 실으면 그 code의 오류로 답한다 (예: `UPSTREAM_UNAVAILABLE`이면 503). code 목록은 내부 API 규약 5.3이고, 목록에 없는 값이면 400 `INVALID_REQUEST`다. 헬스 체크는 이 헤더를 보지 않는다.
@@ -112,4 +131,4 @@ curl -s "$BASE/nodes/node-a/vms" -H "$AUTH"
 | `POST /vms/{vm_id}/power` | `NODE_CAPACITY`. 켜기(`start`·`reboot`)에서 실패하고 VM은 꺼진 채로 남는다. 켜기가 없는 요청(`stop`·`shutdown`, 이미 켜진 VM의 `start`)은 실제처럼 그대로 성공한다 |
 | `PATCH /vms/{vm_id}/spec` | `NODE_CAPACITY`. 디스크 늘리기에서 실패하고 아무것도 바뀌지 않는다. 디스크를 늘리지 않는 요청은 실제처럼 그대로 성공한다 |
 
-`UPSTREAM_TIMEOUT`처럼 동기 오류이기도 한 code는 어느 요청에서든 바로 답한다 (규약 9장).
+`UPSTREAM_TIMEOUT`처럼 동기 오류이기도 한 code는 어느 요청에서든 바로 답한다 (규약 9장). 조회와 방화벽 맞추기 같은 동기 요청은 모든 code가 바로 답한다.

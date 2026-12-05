@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/api"
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/firewall"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/node"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/proxmox"
@@ -36,11 +37,13 @@ const (
 // newFake는 node-a·node-b를 맡고, 바꾸는 동작 하나에 1초 걸리는 가짜 Proxmox다.
 func newFake() *proxmox.Fake { return proxmox.NewFake(time.Second, "node-a", "node-b") }
 
-// vmAPI는 px에 붙은 가짜 모드 내부 API다 (VM·노드 엔드포인트). 내부 대역은 192.0.2.0/24다.
+// vmAPI는 px에 붙은 가짜 모드 내부 API다 (VM·노드·방화벽 엔드포인트). 내부 대역은 192.0.2.0/24다.
 func vmAPI(px proxmox.Client) http.Handler {
 	jobs := job.NewManager(time.Now)
 	vms := vm.New(px, jobs, netip.MustParsePrefix("192.0.2.0/24"))
-	return api.New(api.Config{Secret: secret, Fake: true, Jobs: jobs, VMs: vms, Nodes: node.New(px, vms.CloneQueue, time.Now)})
+	return api.New(api.Config{
+		Secret: secret, Fake: true, Jobs: jobs, VMs: vms, Nodes: node.New(px, vms.CloneQueue, time.Now), Firewall: firewall.New(px, jobs),
+	})
 }
 
 // createBody는 명세 createVm 예시 본문이다. change가 있으면 칸을 바꾼다.

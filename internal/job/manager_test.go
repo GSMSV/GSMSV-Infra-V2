@@ -235,6 +235,40 @@ func TestSubmitBusyResource(t *testing.T) {
 	})
 }
 
+func TestUnfinished(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _ := newManager()
+		const vm = "vm-k3m9x2p7q4ta"
+		if m.Unfinished(vm) {
+			t.Fatal("no jobs yet, but Unfinished is true")
+		}
+		power, powerDone := gate()
+		submit(t, m, "op-1", job.Spec{Type: "vm.power", ResourceID: vm, Steps: []job.Step{{Stage: "running", Run: power}}})
+		synctest.Wait()
+
+		for _, tc := range []struct {
+			id    string
+			types []string
+			want  bool
+		}{
+			{vm, nil, true},
+			{vm, []string{"vm.power"}, true},
+			{vm, []string{"vm.create", "vm.delete"}, false}, // 다른 종류의 작업은 보지 않는다
+			{"vm-2b3c4d5e6f7g", nil, false},                 // 다른 자원
+		} {
+			if got := m.Unfinished(tc.id, tc.types...); got != tc.want {
+				t.Errorf("Unfinished(%q, %v) = %v, want %v", tc.id, tc.types, got, tc.want)
+			}
+		}
+
+		powerDone <- nil
+		synctest.Wait()
+		if m.Unfinished(vm) {
+			t.Fatal("job finished, but Unfinished is true")
+		}
+	})
+}
+
 func TestSubmitPrecheck(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m, _ := newManager()

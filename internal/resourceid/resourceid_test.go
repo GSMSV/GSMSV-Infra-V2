@@ -39,3 +39,18 @@ func TestIsSnap(t *testing.T) {
 		}
 	}
 }
+
+func TestIsFirewallRule(t *testing.T) {
+	for id, want := range map[string]bool{
+		"fwrule-7m3k9p2x":   true,
+		"fwrule-7m3k9p2l":   false, // l은 쓰지 않는 글자
+		"fwrule-7m3k9p2":    false, // 8자가 아니다
+		"fwrule-7m3k9p2x\n": false, // 끝에 줄바꿈
+		"snap-7qz3m8k2":     false, // 방화벽 규칙이 아닌 자원
+		"":                  false,
+	} {
+		if got := resourceid.IsFirewallRule(id); got != want {
+			t.Errorf("IsFirewallRule(%q) = %v, want %v", id, got, want)
+		}
+	}
+}

@@ -48,14 +48,15 @@ type Fake struct {
 
 type fakeNode struct {
 	down bool
-	vms  map[int]*VM // VM 번호 → VM
+	vms  map[int]*VM       // VM 번호 → VM
+	fw   map[int]*Firewall // VM 번호 → 방화벽. 없으면 꺼져 있고 규칙이 없다
 }
 
 // NewFake는 nodes를 맡은 빈 가짜 Proxmox를 만든다. 바꾸는 동작은 하나에 delay씩 걸린다.
 func NewFake(delay time.Duration, nodes ...string) *Fake {
 	f := &Fake{delay: delay, nodes: map[string]*fakeNode{}, storages: map[[2]string]string{}}
 	for _, n := range nodes {
-		f.nodes[n] = &fakeNode{vms: map[int]*VM{}}
+		f.nodes[n] = &fakeNode{vms: map[int]*VM{}, fw: map[int]*Firewall{}}
 	}
 	return f
 }
@@ -263,7 +264,48 @@ func (f *Fake) Delete(ctx context.Context, ref Ref, name string) error {
 	return f.op(ctx, "delete", ref.Node, func(n *fakeNode) error {
 		if v, ok := n.vms[ref.VMID]; ok && v.Name == name {
 			delete(n.vms, ref.VMID)
+			delete(n.fw, ref.VMID)
 		}
 		return nil
+	})
+}
+
+// edit은 ref 자리의 VM에 apply를 한다. 지연도 X-Fake-Fail도 없다. 방화벽 고치기는 동기 응답 안에서 끝나야 해서
+// 규칙 하나마다 delay가 걸리면 8초를 넘는다 (규약 6장).
+func (f *Fake) edit(ref Ref, apply func(fw *Firewall)) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n, err := f.reachable(ref.Node)
+	if err != nil {
+		return err
+	}
+	if _, ok := n.vms[ref.VMID]; !ok {
+		return &job.Error{Code: "RESOURCE_NOT_FOUND"}
+	}
+	fw, ok := n.fw[ref.VMID]
+	if !ok {
+		fw = &Firewall{}
+		n.fw[ref.VMID] = fw
+	}
+	apply(fw)
+	return nil
+}
+
+func (f *Fake) Firewall(_ context.Context, ref Ref) (fw Firewall, err error) {
+	err = f.edit(ref, func(cur *Firewall) { fw = Firewall{Enabled: cur.Enabled, Rules: slices.Clone(cur.Rules)} })
+	return fw, err
+}
+
+func (f *Fake) SetFirewallEnabled(_ context.Context, ref Ref, enabled bool) error {
+	return f.edit(ref, func(fw *Firewall) { fw.Enabled = enabled })
+}
+
+func (f *Fake) AddFirewallRule(_ context.Context, ref Ref, pos int, r FirewallRule) error {
+	return f.edit(ref, func(fw *Firewall) { fw.Rules = slices.Insert(fw.Rules, min(pos, len(fw.Rules)), r) })
+}
+
+func (f *Fake) DeleteFirewallRule(_ context.Context, ref Ref, id string) error {
+	return f.edit(ref, func(fw *Firewall) {
+		fw.Rules = slices.DeleteFunc(fw.Rules, func(r FirewallRule) bool { return r.ID == id })
 	})
 }

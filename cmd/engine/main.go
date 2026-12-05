@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/api"
+	"github.com/GSMSV/GSMSV-Infra-V2/internal/firewall"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/node"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/proxmox"
@@ -91,12 +92,13 @@ func fakeHandler(secret string, internal netip.Prefix) http.Handler {
 	px := proxmox.NewFake(fakeStepDelay, fakeNodes...)
 	vms := vm.New(px, jobs, internal)
 	return api.New(api.Config{
-		Secret: secret,
-		BootID: job.NewID("boot-"),
-		Checks: map[string]func(context.Context) error{"proxmox": up, "gateway": up, "caddy": up, "kubernetes": up},
-		Fake:   true,
-		Jobs:   jobs,
-		VMs:    vms,
-		Nodes:  node.New(px, vms.CloneQueue, time.Now),
+		Secret:   secret,
+		BootID:   job.NewID("boot-"),
+		Checks:   map[string]func(context.Context) error{"proxmox": up, "gateway": up, "caddy": up, "kubernetes": up},
+		Fake:     true,
+		Jobs:     jobs,
+		VMs:      vms,
+		Nodes:    node.New(px, vms.CloneQueue, time.Now),
+		Firewall: firewall.New(px, jobs),
 	})
 }
