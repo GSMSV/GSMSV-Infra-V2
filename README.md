@@ -90,6 +90,25 @@ curl -s -X DELETE "$BASE/vms/vm-k3m9x2p7q4ta" -H "$AUTH" -H 'Idempotency-Key: op
 curl -s "$BASE/vms/vm-k3m9x2p7q4ta" -H "$AUTH"
 ```
 
+#### 스냅샷
+
+디스크만 담는 스냅샷이다. 작업은 `queued` → `running`이고, `GET /vms/{vm_id}`의 `snapshots`에 id가 보인다.
+
+```bash
+# 만들기. 켜진 VM에서도 찍는다. 같은 id가 이미 있으면 409 ALREADY_EXISTS
+curl -s -X POST "$BASE/vms/vm-k3m9x2p7q4ta/snapshots" -H "$AUTH" -H 'Idempotency-Key: op-5t6y7u8p9a0s' \
+  -H 'Content-Type: application/json' -d '{"id": "snap-7qz3m8k2"}'
+
+# 되돌리기. 본문이 없다. 꺼진 VM만 받고(켜져 있으면 409 INVALID_STATE), 끝나도 꺼진 채로 둔다
+curl -s -X POST "$BASE/vms/vm-k3m9x2p7q4ta/snapshots/snap-7qz3m8k2/restore" -H "$AUTH" -H 'Idempotency-Key: op-6y7a8p9s0d1f'
+
+# 지우기. 이미 없는 스냅샷이면 404 RESOURCE_NOT_FOUND
+curl -s -X DELETE "$BASE/vms/vm-k3m9x2p7q4ta/snapshots/snap-7qz3m8k2" -H "$AUTH" -H 'Idempotency-Key: op-7a8p9s0d1f2g'
+```
+
+- 같은 노드의 스냅샷 작업(만들기·지우기·되돌리기)은 한 번에 하나씩 한다. 기다리는 작업의 `queue_position`이 채워지고, 클론 줄과 따로라 `clone_queue_length`에는 들어가지 않는다
+- 되돌리면 디스크 내용만 찍은 때로 돌아간다. vCPU·메모리·디스크 크기는 되돌리기 전 값 그대로다
+
 #### 노드 조회
 
 ```bash
