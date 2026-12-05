@@ -77,6 +77,9 @@ func retryable(code string) bool {
 type Spec struct {
 	Type       string
 	ResourceID string
+	// Target은 이 작업이 바꾸는 자원이다. 같은 Target에 끝나지 않은 작업이 있으면 접수하지 않는다.
+	// 비어 있으면 ResourceID다. 스냅샷 만들기·지우기는 ResourceID가 스냅샷이고 Target이 VM이다.
+	Target string
 	// Line이 같은 작업끼리는 첫 단계를 접수 순서대로 하나씩 한다. 비어 있으면 기다리지 않는다.
 	// 줄에서 기다리는 동안 작업은 queued이고, queue_position은 줄에서 앞에 선 작업 수다.
 	Line  string

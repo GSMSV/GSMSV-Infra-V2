@@ -235,6 +235,33 @@ func TestSubmitBusyResource(t *testing.T) {
 	})
 }
 
+func TestSubmitBusyTarget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _ := newManager()
+		const vm = "vm-k3m9x2p7q4ta"
+		snap, snapDone := gate()
+		submit(t, m, "op-1", job.Spec{Type: "snap.create", ResourceID: "snap-7qz3m8k2", Target: vm, Steps: []job.Step{{Stage: "running", Run: snap}}})
+		synctest.Wait()
+
+		for _, spec := range []job.Spec{
+			// 다른 스냅샷이어도 같은 VM을 바꾸면 막는다.
+			{Type: "snap.delete", ResourceID: "snap-2b3c4d5e", Target: vm},
+			// Target이 비면 ResourceID가 바꾸는 자원이다.
+			{Type: "vm.power", ResourceID: vm},
+		} {
+			if _, err := m.Submit(t.Context(), "op-2", "body", spec); !errors.Is(err, job.ErrResourceBusy) {
+				t.Fatalf("%s %s: err = %v, want ErrResourceBusy", spec.Type, spec.ResourceID, err)
+			}
+		}
+		submit(t, m, "op-3", job.Spec{Type: "snap.create", ResourceID: "snap-3c4d5e6f", Target: "vm-2b3c4d5e6f7g"})
+
+		snapDone <- nil
+		synctest.Wait()
+		submit(t, m, "op-4", job.Spec{Type: "vm.power", ResourceID: vm})
+		synctest.Wait()
+	})
+}
+
 func TestUnfinished(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m, _ := newManager()

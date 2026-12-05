@@ -49,12 +49,15 @@ func NewManager(now func() time.Time) *Manager {
 }
 
 // Submit은 작업을 접수하고 뒤에서 실행한다. 같은 key·같은 fingerprint면 새로 실행하지 않고
-// 처음 작업을 준다. 같은 key에 fingerprint가 다르면 ErrKeyReused, 같은 자원에 끝나지 않은
+// 처음 작업을 준다. 같은 key에 fingerprint가 다르면 ErrKeyReused, 같은 Target에 끝나지 않은
 // 작업이 있으면 ErrResourceBusy, 그다음 spec.Precheck가 실패하면 그 오류다.
 // 작업은 ctx의 값을 물려받지만 ctx가 끝나도 멈추지 않는다.
 func (m *Manager) Submit(ctx context.Context, key, fingerprint string, spec Spec) (Job, error) {
+	if spec.Target == "" {
+		spec.Target = spec.ResourceID
+	}
 	m.mu.Lock()
-	j, found, err := m.prior(key, fingerprint, spec.ResourceID)
+	j, found, err := m.prior(key, fingerprint, spec.Target)
 	m.mu.Unlock()
 	if found || err != nil {
 		return j, err
@@ -69,7 +72,7 @@ func (m *Manager) Submit(ctx context.Context, key, fingerprint string, spec Spec
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// 검사하는 동안 같은 키나 같은 자원의 요청이 먼저 접수됐을 수 있다.
-	if j, found, err := m.prior(key, fingerprint, spec.ResourceID); found || err != nil {
+	if j, found, err := m.prior(key, fingerprint, spec.Target); found || err != nil {
 		return j, err
 	}
 	now := m.now().UTC()
@@ -104,7 +107,7 @@ func (m *Manager) Submit(ctx context.Context, key, fingerprint string, spec Spec
 
 // prior는 key로 먼저 받은 작업(found)이나 접수를 막는 오류를 준다. 오래된 작업도 여기서 지운다.
 // m.mu를 쥐고 부른다.
-func (m *Manager) prior(key, fingerprint, resourceID string) (Job, bool, error) {
+func (m *Manager) prior(key, fingerprint, target string) (Job, bool, error) {
 	now := m.now().UTC()
 	for id, e := range m.jobs {
 		if e.job.Status.done() && now.Sub(e.job.UpdatedAt) > retention {
@@ -119,7 +122,7 @@ func (m *Manager) prior(key, fingerprint, resourceID string) (Job, bool, error) 
 		return m.view(e), true, nil
 	}
 	for _, e := range m.jobs {
-		if e.job.ResourceID == resourceID && !e.job.Status.done() {
+		if e.spec.Target == target && !e.job.Status.done() {
 			return Job{}, false, ErrResourceBusy
 		}
 	}
