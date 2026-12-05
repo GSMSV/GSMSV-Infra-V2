@@ -123,6 +123,14 @@ type Client interface {
 	// Delete는 ref 자리의 VM 이름이 name일 때만 끄고, 디스크·스냅샷·cloud-init 데이터와 함께 지운다.
 	// 자리가 비었거나 다른 VM이면 아무것도 하지 않고 nil이다. 여러 번 불러도 같다.
 	Delete(ctx context.Context, ref Ref, name string) error
+	// CreateSnapshot은 ref VM 디스크의 스냅샷을 name으로 만든다. 메모리 상태는 담지 않는다.
+	// 게스트 에이전트가 있으면 VM 안의 파일시스템을 잠깐 멈춘 뒤 찍는다. 같은 이름이 있으면 ALREADY_EXISTS다.
+	CreateSnapshot(ctx context.Context, ref Ref, name string) error
+	// DeleteSnapshot은 ref VM의 name 스냅샷을 지운다. VM이나 스냅샷이 없으면 아무것도 하지 않고 nil이다.
+	DeleteSnapshot(ctx context.Context, ref Ref, name string) error
+	// RollbackSnapshot은 ref VM을 name 스냅샷을 찍은 때로 되돌린다. 디스크 내용과 함께 그때의 vCPU·메모리·디스크 크기 설정도
+	// 되돌리고, 켜져 있었으면 끈다 (메모리 상태가 없는 스냅샷). 스냅샷이 없으면 RESOURCE_NOT_FOUND다.
+	RollbackSnapshot(ctx context.Context, ref Ref, name string) error
 	// Firewall은 ref VM 방화벽의 지금 상태다.
 	Firewall(ctx context.Context, ref Ref) (Firewall, error)
 	// SetFirewallEnabled는 VM 방화벽을 켜거나 끄고, 기본 정책을 들어오는 쪽·나가는 쪽 모두 ACCEPT로 둔다.

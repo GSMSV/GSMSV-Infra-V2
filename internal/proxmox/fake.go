@@ -47,16 +47,17 @@ type Fake struct {
 }
 
 type fakeNode struct {
-	down bool
-	vms  map[int]*VM       // VM 번호 → VM
-	fw   map[int]*Firewall // VM 번호 → 방화벽. 없으면 꺼져 있고 규칙이 없다
+	down  bool
+	vms   map[int]*VM           // VM 번호 → VM
+	fw    map[int]*Firewall     // VM 번호 → 방화벽. 없으면 꺼져 있고 규칙이 없다
+	snaps map[int]map[string]VM // VM 번호 → 스냅샷 이름 → 찍은 때의 VM
 }
 
 // NewFake는 nodes를 맡은 빈 가짜 Proxmox를 만든다. 바꾸는 동작은 하나에 delay씩 걸린다.
 func NewFake(delay time.Duration, nodes ...string) *Fake {
 	f := &Fake{delay: delay, nodes: map[string]*fakeNode{}, storages: map[[2]string]string{}}
 	for _, n := range nodes {
-		f.nodes[n] = &fakeNode{vms: map[int]*VM{}, fw: map[int]*Firewall{}}
+		f.nodes[n] = &fakeNode{vms: map[int]*VM{}, fw: map[int]*Firewall{}, snaps: map[int]map[string]VM{}}
 	}
 	return f
 }
@@ -265,7 +266,52 @@ func (f *Fake) Delete(ctx context.Context, ref Ref, name string) error {
 		if v, ok := n.vms[ref.VMID]; ok && v.Name == name {
 			delete(n.vms, ref.VMID)
 			delete(n.fw, ref.VMID)
+			delete(n.snaps, ref.VMID)
 		}
+		return nil
+	})
+}
+
+// 스냅샷 동작은 v.Snapshots를 제자리에서 바꾸지 않고 새 슬라이스로 바꿔 끼운다. Find·VMs가 준 사본이 같은 배열을 본다.
+
+// CreateSnapshot은 지금 VM을 그대로 적어 둔다. 가짜 디스크에는 내용이 없어서 되돌릴 때 쓰는 것은 사양뿐이다.
+func (f *Fake) CreateSnapshot(ctx context.Context, ref Ref, name string) error {
+	return f.op(ctx, "snapshot", ref.Node, func(n *fakeNode) error {
+		v, ok := n.vms[ref.VMID]
+		switch {
+		case !ok:
+			return &job.Error{Code: "RESOURCE_NOT_FOUND"}
+		case slices.Contains(v.Snapshots, name):
+			return &job.Error{Code: "ALREADY_EXISTS"}
+		}
+		if n.snaps[ref.VMID] == nil {
+			n.snaps[ref.VMID] = map[string]VM{}
+		}
+		n.snaps[ref.VMID][name] = *v
+		v.Snapshots = append(slices.Clip(v.Snapshots), name)
+		return nil
+	})
+}
+
+func (f *Fake) DeleteSnapshot(ctx context.Context, ref Ref, name string) error {
+	return f.op(ctx, "delete_snapshot", ref.Node, func(n *fakeNode) error {
+		if v, ok := n.vms[ref.VMID]; ok {
+			v.Snapshots = slices.DeleteFunc(slices.Clone(v.Snapshots), func(s string) bool { return s == name })
+		}
+		delete(n.snaps[ref.VMID], name)
+		return nil
+	})
+}
+
+func (f *Fake) RollbackSnapshot(ctx context.Context, ref Ref, name string) error {
+	return f.op(ctx, "rollback", ref.Node, func(n *fakeNode) error {
+		v, ok := n.vms[ref.VMID]
+		snap, taken := n.snaps[ref.VMID][name]
+		if !ok || !taken {
+			return &job.Error{Code: "RESOURCE_NOT_FOUND"}
+		}
+		v.VCPU, v.MemoryMB, v.DiskGB = snap.VCPU, snap.MemoryMB, snap.DiskGB
+		v.Running, v.Pending = false, false
 		return nil
 	})
 }
