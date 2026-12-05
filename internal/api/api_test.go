@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -76,6 +77,42 @@ func wantFieldDetail(t *testing.T, body map[string]any, field, reason string) {
 	want, _ := json.Marshal(map[string]any{"fields": []map[string]string{{"field": field, "reason": reason}}})
 	if string(got) != string(want) {
 		t.Fatalf("details = %s, want %s", got, want)
+	}
+}
+
+// wantSynced는 개수를 세는 선언형 맞추기의 200 응답(방화벽·포트)인지 확인한다.
+func wantSynced(t *testing.T, rec *httptest.ResponseRecorder, body map[string]any, added, removed int) {
+	t.Helper()
+	want := map[string]any{"applied": true, "added": float64(added), "removed": float64(removed)}
+	if rec.Code != http.StatusOK || !reflect.DeepEqual(body, want) {
+		t.Fatalf("got %d %v, want 200 %v", rec.Code, body, want)
+	}
+}
+
+// pending은 goroutine에서 보낸 요청이다. 끝나면 done이 닫힌다. goroutine 안에서는 t.Fatal을 쓸 수 없어서 응답 기록만 받는다.
+type pending struct {
+	rec  *httptest.ResponseRecorder
+	done chan struct{}
+}
+
+// putAsync는 path로 PUT을 goroutine에서 보낸다.
+func putAsync(h http.Handler, path, body string) pending {
+	p := pending{httptest.NewRecorder(), make(chan struct{})}
+	go func() {
+		defer close(p.done)
+		req := httptest.NewRequest("PUT", path, strings.NewReader(body))
+		req.Header.Set("X-Internal-Secret", secret)
+		h.ServeHTTP(p.rec, req)
+	}()
+	return p
+}
+
+func (p pending) finished() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
 	}
 }
 
