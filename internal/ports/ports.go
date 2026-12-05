@@ -140,6 +140,8 @@ func (s *Service) check(vm string, r Request) ([]gateway.PortRule, error) {
 		case !resourceid.IsPort(in.ID):
 			add(field("id"), "invalid_format")
 		}
+		// shortcut: 외부 포트는 1~65535만 본다. 게이트웨이가 직접 쓰는 포트와 겹치는지는 보지 않는다 (명세 external: 고르는 규칙은 비공개 문서).
+		// 진짜 게이트웨이(③)에서 허용 범위를 환경 변수로 받아 범위 밖을 400으로 거절한다. 그때까지는 가짜라서 패킷이 새지 않는다
 		if in.External < 1 || in.External > 65535 {
 			add(field("external"), "out_of_range")
 		}
