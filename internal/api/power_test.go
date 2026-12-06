@@ -88,11 +88,13 @@ func TestRebootGoesThroughStopped(t *testing.T) {
 		// 작업이 끝날 때까지 VM 전원을 지켜본다. 한 번 꺼진 뒤 다시 켜져야 한다 (명세 powerVm).
 		seen := []string{"running"}
 		for range 1000 {
+			// 작업을 먼저 읽는다. 끝난 것을 본 뒤에 읽은 전원이 마지막 상태라서, 다시 켜진 것을 놓치지 않는다.
+			_, j := call(t, h, "GET", "/jobs/"+jobID, authed(nil))
 			_, st := call(t, h, "GET", "/vms/"+vmID, authed(nil))
 			if p := st["power"].(string); seen[len(seen)-1] != p {
 				seen = append(seen, p)
 			}
-			if _, j := call(t, h, "GET", "/jobs/"+jobID, authed(nil)); j["status"] == "succeeded" {
+			if j["status"] == "succeeded" {
 				break
 			}
 			time.Sleep(100 * time.Millisecond)

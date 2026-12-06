@@ -74,6 +74,31 @@ func command[T any](submit func(ctx context.Context, key string, r *http.Request
 }
 
 func deleteVM(vms *vm.Service) http.HandlerFunc {
+	return bodiless(func(ctx context.Context, key string, r *http.Request) (job.Job, error) {
+		return vms.Delete(ctx, key, r.PathValue("vm_id"))
+	})
+}
+
+func createSnapshot(vms *vm.Service) http.HandlerFunc {
+	return command(func(ctx context.Context, key string, r *http.Request, b vm.SnapshotRequest) (job.Job, error) {
+		return vms.CreateSnapshot(ctx, key, r.PathValue("vm_id"), b)
+	})
+}
+
+func deleteSnapshot(vms *vm.Service) http.HandlerFunc {
+	return bodiless(func(ctx context.Context, key string, r *http.Request) (job.Job, error) {
+		return vms.DeleteSnapshot(ctx, key, r.PathValue("vm_id"), r.PathValue("snap_id"))
+	})
+}
+
+func restoreSnapshot(vms *vm.Service) http.HandlerFunc {
+	return command(func(ctx context.Context, key string, r *http.Request, b vm.RestoreRequest) (job.Job, error) {
+		return vms.RestoreSnapshot(ctx, key, r.PathValue("vm_id"), r.PathValue("snap_id"), b)
+	})
+}
+
+// bodiless는 본문 없는 명령형 작업 요청을 받아 202로 답한다. 본문이 와도 읽지 않는다.
+func bodiless(submit func(ctx context.Context, key string, r *http.Request) (job.Job, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		key, err := idempotencyKey(r)
 		if err != nil {
@@ -82,7 +107,7 @@ func deleteVM(vms *vm.Service) http.HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), syncTimeout)
 		defer cancel()
-		j, err := vms.Delete(ctx, key, r.PathValue("vm_id"))
+		j, err := submit(ctx, key, r)
 		if err != nil {
 			writeErr(w, r, err)
 			return

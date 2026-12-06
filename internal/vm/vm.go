@@ -118,11 +118,15 @@ func (s *Service) CloneQueue(nodeName string) int { return s.jobs.Waiting(cloneL
 // check는 r을 명세 형식과 이 엔진의 설정(맡은 노드, 내부 대역)으로 검사하고 내부 IP를 준다.
 // 틀린 칸은 모두 details.fields[]에 담는다. 값은 담지 않는다 (password_hash가 오류 본문에 나가지 않게).
 func (s *Service) check(r CreateRequest) (netip.Addr, error) {
-	if !resourceid.IsVM(r.ID) {
+	// id가 없으면 다른 빠진 칸과 함께 INVALID_REQUEST로 답한다. 형식이 틀려야 id 오류다 (규약 5.3).
+	if r.ID != "" && !resourceid.IsVM(r.ID) {
 		return netip.Addr{}, job.Invalid("INVALID_RESOURCE_ID", job.Field{Field: "id", Reason: "invalid_format"})
 	}
 	var bad []job.Field
 	add := func(field, reason string) { bad = append(bad, job.Field{Field: field, Reason: reason}) }
+	if r.ID == "" {
+		add("id", "required")
+	}
 	match := func(field, v string, re *regexp.Regexp) bool {
 		switch {
 		case v == "":
@@ -352,20 +356,24 @@ func (s *Service) Resize(ctx context.Context, key, id string, r ResizeRequest) (
 			if err != nil {
 				return err
 			}
-			// 실패하기 쉬운 디스크를 먼저 늘려서, 디스크에서 실패하면 아무것도 바뀌지 않게 한다.
 			// 실패해도 되돌리지 않는다. Server는 GET /vms/{vm_id}로 실제 사양을 읽는다 (명세 resizeVm).
-			if r.SSDGB != nil && *r.SSDGB > v.DiskGB {
-				if err := s.px.ResizeDisk(ctx, v.Ref, *r.SSDGB); err != nil {
-					return err
-				}
-			}
-			vcpu, mem := or(r.VCPU, v.VCPU), or(r.MemoryMB, v.MemoryMB)
-			if vcpu == v.VCPU && mem == v.MemoryMB {
-				return nil
-			}
-			return s.px.SetCPUMemory(ctx, v.Ref, vcpu, mem)
+			return s.setSpec(ctx, v, or(r.VCPU, v.VCPU), or(r.MemoryMB, v.MemoryMB), or(r.SSDGB, v.DiskGB))
 		}}},
 	})
+}
+
+// setSpec은 v를 vcpu·mem·disk로 맞춘다. 실패하기 쉬운 디스크를 먼저 늘려서, 디스크에서 실패하면 아무것도
+// 바뀌지 않게 한다. 디스크는 줄이지 않는다.
+func (s *Service) setSpec(ctx context.Context, v proxmox.VM, vcpu, mem, disk int) error {
+	if disk > v.DiskGB {
+		if err := s.px.ResizeDisk(ctx, v.Ref, disk); err != nil {
+			return err
+		}
+	}
+	if vcpu == v.VCPU && mem == v.MemoryMB {
+		return nil
+	}
+	return s.px.SetCPUMemory(ctx, v.Ref, vcpu, mem)
 }
 
 // or는 p가 가리키는 값이고, p가 nil이면 d다.

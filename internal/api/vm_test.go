@@ -328,6 +328,7 @@ func TestCreateVMRejects(t *testing.T) {
 		"not json":            {"op-1", "{", "", 400, "INVALID_REQUEST", nil},
 		"wrong type":          {"op-1", createBody(set("vmid", "101")), "", 400, "INVALID_REQUEST", field("vmid", "invalid_type")},
 		"bad id":              {"op-1", createBody(set("id", "vm-k3m9x2p7q4tl")), "", 400, "INVALID_RESOURCE_ID", field("id", "invalid_format")},
+		"missing id":          {"op-1", createBody(func(b map[string]any) { delete(b, "id") }), "", 400, "INVALID_REQUEST", field("id", "required")},
 		"ip outside range":    {"op-1", createBody(set("internal_ip", "198.51.100.23")), "", 400, "INVALID_REQUEST", field("internal_ip", "out_of_range")},
 		"ipv6 ip":             {"op-1", createBody(set("internal_ip", "2001:db8::23")), "", 400, "INVALID_REQUEST", field("internal_ip", "invalid_format")},
 		"yescrypt hash":       {"op-1", createBody(setInit("password_hash", "$y$j9T$salt$hash")), "", 400, "INVALID_REQUEST", field("cloud_init.password_hash", "invalid_format")},
