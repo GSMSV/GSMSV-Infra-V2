@@ -19,6 +19,10 @@ var NamePattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9]
 // cacheTTL은 노드 현황을 다시 묻지 않고 주는 시간이다. Proxmox가 약 10초마다 값을 갱신한다 (경계 7.4).
 const cacheTTL = 10 * time.Second
 
+// observeTimeout은 노드 하나를 묻는 시간 한도다. 관측은 요청과 따로 돌아서 요청의 한도를 쓰지 않는다.
+// 끝나지 않는 관측이 남으면 그 노드를 묻는 요청이 모두 거기에 묶이므로 늘 한도를 둔다. 동기 응답 시간(5초)과 같다.
+const observeTimeout = 5 * time.Second
+
 // Status는 명세 NodeStatus다. 닿지 않은 노드는 Total·Usage·Configured가 nil이다.
 type Status struct {
 	Node             string      `json:"node"`
@@ -127,17 +131,14 @@ func (s *Service) List(ctx context.Context, refresh bool) []Status {
 }
 
 // join은 name을 묻고 있는 관측을 주고, 없으면 새로 시작한다. s.mu를 쥐고 부른다.
-// 관측은 시작한 요청이 끊겨도 함께 기다리는 요청을 위해 끝까지 돌고, 시간 한도는 시작한 요청의 것을 쓴다.
+// 관측은 시작한 요청이 끊겨도 함께 기다리는 요청을 위해 끝까지 돈다.
 func (s *Service) join(ctx context.Context, name string) *flight {
 	if f, ok := s.flying[name]; ok {
 		return f
 	}
 	f := &flight{done: make(chan struct{})}
 	s.flying[name] = f
-	octx, cancel := context.WithoutCancel(ctx), context.CancelFunc(func() {})
-	if d, ok := ctx.Deadline(); ok {
-		octx, cancel = context.WithDeadline(octx, d)
-	}
+	octx, cancel := context.WithTimeout(context.WithoutCancel(ctx), observeTimeout)
 	go func() {
 		defer cancel()
 		st := s.observe(octx, name)

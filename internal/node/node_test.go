@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/node"
@@ -77,4 +78,20 @@ func TestListJoinerKeepsItsOwnTime(t *testing.T) {
 	if took := time.Since(start); took > 500*time.Millisecond || got[1].Online {
 		t.Errorf("took %v with node-b online %v, want offline within its own 50ms", took, got[1].Online)
 	}
+}
+
+// TestListWithoutDeadline는 시간 한도 없이 온 요청도 노드 하나를 묻는 데는 한도가 있어서, 답하지 않는 노드의 관측이
+// 끝나고 다음 요청이 새로 묻는지 본다. 끝나지 않는 관측이 남으면 그 노드를 묻는 요청이 모두 거기에 묶인다.
+func TestListWithoutDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		px := &hungB{Fake: proxmox.NewFake(0, "node-a", "node-b")}
+		s := node.New(px, func(string) int { return 0 }, time.Now)
+		if got := s.List(context.Background(), true); !got[0].Online || got[1].Online {
+			t.Fatalf("node-a online %v, node-b online %v; want node-a online and node-b offline", got[0].Online, got[1].Online)
+		}
+		s.List(context.Background(), true)
+		if n := px.asked.Load(); n != 2 {
+			t.Errorf("node-b asked %d times, want 2 (a new observation after the first one ended)", n)
+		}
+	})
 }
