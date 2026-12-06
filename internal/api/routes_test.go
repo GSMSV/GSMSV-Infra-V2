@@ -91,6 +91,8 @@ func TestSyncRoutesRejects(t *testing.T) {
 		name, body, field, reason string
 	}{
 		{"no routes", `{}`, "routes", "required"},
+		// 칸 이름은 대소문자까지 같아야 한다. 다른 이름은 모르는 칸이라 무시하고, 그러면 routes가 없다 (규약 2장).
+		{"upper case name", `{"ROUTES":[]}`, "routes", "required"},
 		{"null routes", `{"routes":null}`, "routes", "required"},
 		{"no id", routesBody(drop("id")), "routes[0].id", "required"},
 		{"bad id letter", routesBody(set("id", "domain-4k8m2q9l")), "routes[0].id", "invalid_format"},
@@ -125,6 +127,11 @@ func TestSyncRoutesRejects(t *testing.T) {
 			wantError(t, rec, body, http.StatusBadRequest, "INVALID_REQUEST", false)
 			wantFieldDetail(t, body, tc.field, tc.reason)
 		})
+	}
+	// JSON 값 하나가 아니면 칸을 가리킬 수 없는 400이다.
+	for _, b := range []string{`{"routes":[]} x`, `{"routes":[]}{"routes":[]}`, `{"routes":[],"routes":[]}`} {
+		rec, body := putRoutes(t, h, b)
+		wantError(t, rec, body, http.StatusBadRequest, "INVALID_REQUEST", false)
 	}
 	// 틀린 칸이 여럿이면 모두 알리고, 거절하면 이전 라우트가 그대로다.
 	rec, body := putRoutes(t, h, routesBody(routeJSON(func(r map[string]any) { r["id"], r["upstream"] = "", "192.0.2.23:0" })))

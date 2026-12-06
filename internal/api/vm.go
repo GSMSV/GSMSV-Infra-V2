@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"net/http"
-	"regexp"
+	"strconv"
+	"strings"
 
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/job"
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/vm"
@@ -15,9 +17,6 @@ import (
 // 본문은 인증을 지난 요청만 읽는다.
 // shortcut: 라우트 1만 개쯤에서 넘는다. 그보다 많아지면 라우트를 나눠 보내게 명세를 바꾼다 (자원 이름 규칙 9장의 단점)
 const maxBody = 1 << 20
-
-// arrayIndex는 encoding/json이 배열 칸 이름에 붙이는 `.0`이다. 내부 API는 `rules[0].dport`로 적는다.
-var arrayIndex = regexp.MustCompile(`\.([0-9]+)\b`)
 
 func getVM(vms *vm.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -129,17 +128,34 @@ func idempotencyKey(r *http.Request) (string, error) {
 	return k, nil
 }
 
-// decode는 JSON 본문을 v에 읽는다. 모르는 칸은 무시한다 (규약 2장).
+// decode는 본문의 JSON 값 하나를 v에 읽는다. 칸 이름은 대소문자까지 같아야 하고, 모르는 칸은 무시한다 (규약 2장).
+// 값 뒤에 다른 글자가 있거나 같은 칸이 두 번 오면 어느 값을 뜻했는지 알 수 없어서 400이다.
 func decode(w http.ResponseWriter, r *http.Request, v any) error {
-	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(v)
-	var typeErr *json.UnmarshalTypeError
+	err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, maxBody), v)
+	var semErr *json.SemanticError
 	switch {
 	case err == nil:
 		return nil
-	case errors.As(err, &typeErr) && typeErr.Field != "":
-		return job.Invalid("INVALID_REQUEST", job.Field{Field: arrayIndex.ReplaceAllString(typeErr.Field, "[$1]"), Reason: "invalid_type"})
+	case errors.As(err, &semErr) && semErr.JSONPointer != "":
+		return job.Invalid("INVALID_REQUEST", job.Field{Field: fieldName(semErr.JSONPointer), Reason: "invalid_type"})
 	}
 	return &job.Error{Code: "INVALID_REQUEST"}
+}
+
+// fieldName은 JSON Pointer(`/rules/0/dport`)를 내부 API의 칸 이름(`rules[0].dport`)으로 바꾼다. 숫자 토큰은 배열 자리다.
+func fieldName(p jsontext.Pointer) string {
+	var b strings.Builder
+	for tok := range p.Tokens() {
+		if _, err := strconv.Atoi(tok); err == nil {
+			b.WriteString("[" + tok + "]")
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte('.')
+		}
+		b.WriteString(tok)
+	}
+	return b.String()
 }
 
 // writeAccepted는 명세 JobAccepted 본문으로 202를 답한다.
