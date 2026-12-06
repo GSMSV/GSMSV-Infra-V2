@@ -11,9 +11,10 @@ import (
 	"github.com/GSMSV/GSMSV-Infra-V2/internal/vm"
 )
 
-// maxBody는 요청 본문의 최대 크기다. VM 만들기 본문은 1KiB 안팎이다. 방화벽 규칙은 하나에 150바이트쯤이다.
-// shortcut: 방화벽 규칙 400개쯤에서 넘는다. Server의 VM당 규칙 개수 한도(명세에 값이 없다)가 그보다 크면 올린다
-const maxBody = 64 << 10
+// maxBody는 요청 본문의 최대 크기다. 가장 큰 본문은 활성 도메인 연결 전체를 담는 HTTPS 라우트 목록으로, 라우트 하나에 100바이트쯤이다.
+// 본문은 인증을 지난 요청만 읽는다.
+// shortcut: 라우트 1만 개쯤에서 넘는다. 그보다 많아지면 라우트를 나눠 보내게 명세를 바꾼다 (자원 이름 규칙 9장의 단점)
+const maxBody = 1 << 20
 
 // arrayIndex는 encoding/json이 배열 칸 이름에 붙이는 `.0`이다. 내부 API는 `rules[0].dport`로 적는다.
 var arrayIndex = regexp.MustCompile(`\.([0-9]+)\b`)
