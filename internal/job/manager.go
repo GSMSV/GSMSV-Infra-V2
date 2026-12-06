@@ -176,7 +176,8 @@ func (m *Manager) Get(id string) (Job, bool) {
 }
 
 // Cancel은 작업을 취소한다. queued면 바로 canceled, running이면 지금 단계가 끝난 뒤
-// 정리하고 canceled가 된다. 끝난 작업은 바꾸지 않는다. 여러 번 불러도 같다.
+// 정리하고 canceled가 된다. 마지막 단계였고 되돌릴 것(Cleanup)이 없으면 일이 이미 다 됐으므로 succeeded다.
+// 끝난 작업은 바꾸지 않는다. 여러 번 불러도 같다.
 func (m *Manager) Cancel(id string) (Job, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -272,6 +273,10 @@ func (m *Manager) enter(e *entry, stage string) bool {
 func (m *Manager) finish(e *entry, status Status, cause error) {
 	m.mu.Lock()
 	done := e.job.Status.done()
+	if status == StatusSucceeded && e.canceling && e.spec.Cleanup != nil {
+		// 마지막 단계를 하는 동안 받은 취소다. 다음 단계 앞에서 받은 것처럼 정리하고 끝낸다 (명세 cancelJob).
+		status = StatusCanceled
+	}
 	m.mu.Unlock()
 	if done {
 		return
