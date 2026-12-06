@@ -95,8 +95,6 @@ func TestSyncRoutesRejects(t *testing.T) {
 		{"upper case name", `{"ROUTES":[]}`, "routes", "required"},
 		{"null routes", `{"routes":null}`, "routes", "required"},
 		{"no id", routesBody(drop("id")), "routes[0].id", "required"},
-		{"bad id letter", routesBody(set("id", "domain-4k8m2q9l")), "routes[0].id", "invalid_format"},
-		{"other kind of id", routesBody(set("id", "port-5q8w3n7z")), "routes[0].id", "invalid_format"},
 		{"no host", routesBody(drop("host")), "routes[0].host", "required"},
 		{"upper case host", routesBody(set("host", "My-App.example.com")), "routes[0].host", "invalid_format"},
 		{"wildcard host", routesBody(set("host", "*.example.com")), "routes[0].host", "invalid_format"},
@@ -127,6 +125,12 @@ func TestSyncRoutesRejects(t *testing.T) {
 			wantError(t, rec, body, http.StatusBadRequest, "INVALID_REQUEST", false)
 			wantFieldDetail(t, body, tc.field, tc.reason)
 		})
+	}
+	// 형식이 틀린 id는 INVALID_RESOURCE_ID다 (규약 2.1·5.3). code가 달라 다른 칸이 틀려도 id만 알린다.
+	for _, id := range []string{"domain-4k8m2q9l", "port-5q8w3n7z"} {
+		rec, body := putRoutes(t, h, routesBody(routeJSON(func(r map[string]any) { r["id"], r["upstream"] = id, "" })))
+		wantError(t, rec, body, http.StatusBadRequest, "INVALID_RESOURCE_ID", false)
+		wantFieldDetail(t, body, "routes[0].id", "invalid_format")
 	}
 	// JSON 값 하나가 아니면 칸을 가리킬 수 없는 400이다.
 	for _, b := range []string{`{"routes":[]} x`, `{"routes":[]}{"routes":[]}`, `{"routes":[],"routes":[]}`} {

@@ -64,7 +64,8 @@ func (s *Service) Sync(ctx context.Context, r Request) (Result, error) {
 // check는 r을 명세 형식으로 검사하고 Caddy 라우트로 바꾼다. 틀린 칸은 모두 details.fields[]에 담는다.
 // 값이 Caddy 설정에 들어가서 모양을 엄격하게 본다.
 func check(r Request) ([]caddy.Route, error) {
-	var bad []job.Field
+	// 형식이 틀린 id는 다른 칸과 code가 달라 따로 모은다 (규약 2.1·5.3).
+	var bad, badID []job.Field
 	add := func(field, reason string) { bad = append(bad, job.Field{Field: field, Reason: reason}) }
 	if r.Routes == nil {
 		add("routes", "required")
@@ -77,7 +78,7 @@ func check(r Request) ([]caddy.Route, error) {
 		case in.ID == "":
 			add(field("id"), "required")
 		case !resourceid.IsDomain(in.ID):
-			add(field("id"), "invalid_format")
+			badID = append(badID, job.Field{Field: field("id"), Reason: "invalid_format"})
 		}
 		switch {
 		case in.Host == "":
@@ -100,6 +101,9 @@ func check(r Request) ([]caddy.Route, error) {
 			seen[in.ID] = true
 			routes = append(routes, caddy.Route{ID: in.ID, Host: in.Host, Upstream: up})
 		}
+	}
+	if badID != nil {
+		return nil, job.Invalid("INVALID_RESOURCE_ID", badID...)
 	}
 	if bad != nil {
 		return nil, job.Invalid("INVALID_REQUEST", bad...)

@@ -162,7 +162,6 @@ func TestSyncFirewallRejects(t *testing.T) {
 			{"no rules", `{"enabled":true}`, "rules", "required"},
 			{"null rules", `{"enabled":true,"rules":null}`, "rules", "required"},
 			{"no id", `{"enabled":true,"rules":[{"action":"accept","direction":"in","protocol":"tcp"}]}`, "rules[0].id", "required"},
-			{"bad id", firewallBody(true, strings.Replace(tcp(`"dport":"80"`), ruleA, "fwrule-7m3k9p2l", 1)), "rules[0].id", "invalid_format"},
 			{"bad action", firewallBody(true, strings.Replace(tcp(`"dport":"80"`), `"accept"`, `"allow"`, 1)), "rules[0].action", "invalid_format"},
 			{"bad direction", firewallBody(true, strings.Replace(tcp(`"dport":"80"`), `"in"`, `"inout"`, 1)), "rules[0].direction", "invalid_format"},
 			{"bad protocol", firewallBody(true, strings.Replace(tcp(`"dport":"80"`), `"tcp"`, `"all"`, 1)), "rules[0].protocol", "invalid_format"},
@@ -195,10 +194,14 @@ func TestSyncFirewallRejects(t *testing.T) {
 				wantFieldDetail(t, body, tc.field, tc.reason)
 			}
 		}
+		// 형식이 틀린 id는 INVALID_RESOURCE_ID다 (규약 2.1·5.3). code가 달라 다른 칸이 틀려도 id만 알린다.
+		rec, body := putFirewall(t, h, vmID, firewallBody(true, strings.Replace(tcp(`"dport":"0"`), ruleA, "fwrule-7m3k9p2l", 1)))
+		wantError(t, rec, body, http.StatusBadRequest, "INVALID_RESOURCE_ID", false)
+		wantFieldDetail(t, body, "rules[0].id", "invalid_format")
 		// 목록이 틀려도 아무것도 바뀌지 않는다.
 		wantFirewall(t, px, proxmox.Firewall{})
 
-		rec, body := putFirewall(t, h, vmID, ``)
+		rec, body = putFirewall(t, h, vmID, ``)
 		wantError(t, rec, body, http.StatusBadRequest, "INVALID_REQUEST", false)
 		rec, body = putFirewall(t, h, vmID, firewallBody(true, tcp(`"dport":"80"`), strings.Replace(tcp(`"dport":"0"`), `"in"`, `"x"`, 1)))
 		wantError(t, rec, body, http.StatusBadRequest, "INVALID_REQUEST", false)
