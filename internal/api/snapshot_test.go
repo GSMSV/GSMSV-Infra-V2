@@ -113,10 +113,15 @@ func TestSnapshotRejects(t *testing.T) {
 	}
 
 	t.Run("create body id", func(t *testing.T) {
-		for snap, reason := range map[string]string{"": "required", "snap-7qz3m8kl": "invalid_format", "vm-k3m9x2p7q4ta": "invalid_format"} {
+		// 없으면 필수 칸이 빠진 것이고, 형식이 틀려야 id 오류다 (규약 5.3).
+		for snap, want := range map[string]struct{ code, reason string }{
+			"":                {"INVALID_REQUEST", "required"},
+			"snap-7qz3m8kl":   {"INVALID_RESOURCE_ID", "invalid_format"},
+			"vm-k3m9x2p7q4ta": {"INVALID_RESOURCE_ID", "invalid_format"},
+		} {
 			rec, body := snapshot(t, h, "op-1", vmID, snap)
-			wantError(t, rec, body, http.StatusBadRequest, "INVALID_RESOURCE_ID", false)
-			wantFieldDetail(t, body, "id", reason)
+			wantError(t, rec, body, http.StatusBadRequest, want.code, false)
+			wantFieldDetail(t, body, "id", want.reason)
 		}
 	})
 

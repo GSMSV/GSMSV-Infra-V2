@@ -48,12 +48,11 @@ func (s *Service) CreateSnapshot(ctx context.Context, key, id string, r Snapshot
 	if err := checkPathID(id); err != nil {
 		return job.Job{}, err
 	}
-	if !resourceid.IsSnap(r.ID) {
-		reason := "invalid_format"
-		if r.ID == "" {
-			reason = "required"
-		}
-		return job.Job{}, job.Invalid("INVALID_RESOURCE_ID", job.Field{Field: "id", Reason: reason})
+	switch {
+	case r.ID == "":
+		return job.Job{}, job.Invalid("INVALID_REQUEST", job.Field{Field: "id", Reason: "required"})
+	case !resourceid.IsSnap(r.ID):
+		return job.Job{}, job.Invalid("INVALID_RESOURCE_ID", job.Field{Field: "id", Reason: "invalid_format"})
 	}
 	var ref proxmox.Ref
 	return s.jobs.Submit(ctx, key, fingerprint("snap.create", struct{ ID, Snap string }{id, r.ID}), job.Spec{
