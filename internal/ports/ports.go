@@ -114,7 +114,8 @@ func (s *Service) Sync(ctx context.Context, vm string, r Request) (Result, error
 // check는 r을 명세 형식으로 검사하고 vm의 게이트웨이 규칙으로 바꾼다. 틀린 칸은 모두 details.fields[]에 담는다.
 // 값이 게이트웨이 규칙의 인자로 넘어가서 모양을 엄격하게 본다.
 func (s *Service) check(vm string, r Request) ([]gateway.PortRule, error) {
-	var bad []job.Field
+	// 형식이 틀린 id는 다른 칸과 code가 달라 따로 모은다 (규약 2.1·5.3).
+	var bad, badID []job.Field
 	add := func(field, reason string) { bad = append(bad, job.Field{Field: field, Reason: reason}) }
 	ip, err := netip.ParseAddr(r.InternalIP)
 	switch {
@@ -138,7 +139,7 @@ func (s *Service) check(vm string, r Request) ([]gateway.PortRule, error) {
 		case in.ID == "":
 			add(field("id"), "required")
 		case !resourceid.IsPort(in.ID):
-			add(field("id"), "invalid_format")
+			badID = append(badID, job.Field{Field: field("id"), Reason: "invalid_format"})
 		}
 		// shortcut: 외부 포트는 1~65535만 본다. 게이트웨이가 직접 쓰는 포트와 겹치는지는 보지 않는다 (명세 external: 고르는 규칙은 비공개 문서).
 		// 진짜 게이트웨이(③)에서 허용 범위를 환경 변수로 받아 범위 밖을 400으로 거절한다. 그때까지는 가짜라서 패킷이 새지 않는다
@@ -168,6 +169,9 @@ func (s *Service) check(vm string, r Request) ([]gateway.PortRule, error) {
 			seen[in.ID] = true
 			rules = append(rules, rule)
 		}
+	}
+	if badID != nil {
+		return nil, job.Invalid("INVALID_RESOURCE_ID", badID...)
 	}
 	if bad != nil {
 		return nil, job.Invalid("INVALID_REQUEST", bad...)

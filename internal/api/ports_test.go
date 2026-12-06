@@ -183,8 +183,6 @@ func TestSyncPortsRejects(t *testing.T) {
 		{"no ports", `{"internal_ip":"192.0.2.23"}`, "ports", "required"},
 		{"null ports", `{"internal_ip":"192.0.2.23","ports":null}`, "ports", "required"},
 		{"no id", portsBody("192.0.2.23", drop("id")), "ports[0].id", "required"},
-		{"bad id letter", portsBody("192.0.2.23", set("id", "port-5q8w3n7l")), "ports[0].id", "invalid_format"},
-		{"other kind of id", portsBody("192.0.2.23", set("id", "fwrule-7m3k9p2x")), "ports[0].id", "invalid_format"},
 		{"no external", portsBody("192.0.2.23", drop("external")), "ports[0].external", "out_of_range"},
 		{"external too big", portsBody("192.0.2.23", set("external", 65536)), "ports[0].external", "out_of_range"},
 		{"internal zero", portsBody("192.0.2.23", set("internal", 0)), "ports[0].internal", "out_of_range"},
@@ -205,6 +203,12 @@ func TestSyncPortsRejects(t *testing.T) {
 		})
 	}
 
+	// 형식이 틀린 id는 INVALID_RESOURCE_ID다 (규약 2.1·5.3). code가 달라 다른 칸이 틀려도 id만 알린다.
+	for _, id := range []string{"port-5q8w3n7l", "fwrule-7m3k9p2x"} {
+		rec, body := putPorts(t, h, vmID, portsBody("192.0.2.23", portJSON(func(p map[string]any) { p["id"], p["protocol"] = id, "icmp" })))
+		wantError(t, rec, body, http.StatusBadRequest, "INVALID_RESOURCE_ID", false)
+		wantFieldDetail(t, body, "ports[0].id", "invalid_format")
+	}
 	rec, body := putPorts(t, h, "vm-k3m9x2p7q4tl", portsBody("192.0.2.23", ok))
 	wantError(t, rec, body, http.StatusBadRequest, "INVALID_RESOURCE_ID", false)
 	wantFieldDetail(t, body, "vm_id", "invalid_format")

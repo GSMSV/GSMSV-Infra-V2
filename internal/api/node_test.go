@@ -39,16 +39,19 @@ func (h hangingNode) NodeStatus(ctx context.Context, name string) (proxmox.NodeS
 	return h.Fake.NodeStatus(ctx, name)
 }
 
-// stallOnce는 처음 불린 NodeStatus 하나만 ctx가 끝날 때까지 답하지 않는 Proxmox다.
-type stallOnce struct {
+// slowOnce는 처음 불린 NodeStatus 하나만 2초 뒤에 답하는 Proxmox다. ctx가 먼저 끝나면 그 오류다.
+type slowOnce struct {
 	*proxmox.Fake
-	stalled atomic.Bool
+	slowed atomic.Bool
 }
 
-func (s *stallOnce) NodeStatus(ctx context.Context, name string) (proxmox.NodeStatus, error) {
-	if s.stalled.CompareAndSwap(false, true) {
-		<-ctx.Done()
-		return proxmox.NodeStatus{}, ctx.Err()
+func (s *slowOnce) NodeStatus(ctx context.Context, name string) (proxmox.NodeStatus, error) {
+	if s.slowed.CompareAndSwap(false, true) {
+		select {
+		case <-time.After(2 * time.Second):
+		case <-ctx.Done():
+			return proxmox.NodeStatus{}, ctx.Err()
+		}
 	}
 	return s.Fake.NodeStatus(ctx, name)
 }
@@ -164,9 +167,9 @@ func TestListNodesOffline(t *testing.T) {
 	})
 }
 
-func TestListNodesCanceledRequestNotCached(t *testing.T) {
+func TestListNodesAfterCanceledRequest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := vmAPI(&stallOnce{Fake: newFake()})
+		h := vmAPI(&slowOnce{Fake: newFake()})
 		ctx, cancel := context.WithCancel(context.Background())
 		req := httptest.NewRequestWithContext(ctx, "GET", "/nodes", nil)
 		for k, v := range authed(nil) {
@@ -176,7 +179,7 @@ func TestListNodesCanceledRequestNotCached(t *testing.T) {
 		time.AfterFunc(time.Second, cancel)
 		h.ServeHTTP(httptest.NewRecorder(), req)
 
-		// 끊긴 요청 때문에 멈춘 노드가 다음 요청에서 offline으로 남지 않는다.
+		// 끊긴 요청 때문에 답한 노드가 다음 요청에서 offline으로 남지 않는다.
 		_, body := call(t, h, "GET", "/nodes", authed(nil))
 		if nodeItem(t, body, "node-a")["online"] != true || nodeItem(t, body, "node-b")["online"] != true {
 			t.Fatalf("after canceled request: %v, want every node online", body)

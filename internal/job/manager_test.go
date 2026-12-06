@@ -552,6 +552,42 @@ func TestCancelRunning(t *testing.T) {
 	}
 }
 
+// 마지막 단계를 하는 동안 받은 취소는, 되돌릴 것(Cleanup)이 있으면 정리하고 canceled로 끝낸다 (명세 cancelJob).
+// 되돌릴 것이 없으면 일이 이미 다 됐으므로 succeeded다. canceled로 답하면 Server가 바뀌지 않았다고 본다.
+func TestCancelLastStep(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cleanup      bool
+		wantStatus   job.Status
+		wantCleanups int32
+	}{
+		"with cleanup":    {true, job.StatusCanceled, 1},
+		"without cleanup": {false, job.StatusSucceeded, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m, _ := newManager()
+				var cleanups atomic.Int32
+				step, stepDone := gate()
+				spec := job.Spec{Type: "snap.create", ResourceID: "snap-7qz3m8k2", Target: "vm-k3m9x2p7q4ta", Steps: []job.Step{{Stage: "running", Run: step}}}
+				if tc.cleanup {
+					spec.Cleanup = counted(&cleanups, nil)
+				}
+				j := submit(t, m, "op-1", spec)
+				synctest.Wait()
+
+				if got, _ := m.Cancel(j.ID); got.Status != job.StatusRunning {
+					t.Fatalf("Cancel = %s, want running until the step ends", got.Status)
+				}
+				stepDone <- nil
+				synctest.Wait()
+				if got := get(t, m, j.ID); got.Status != tc.wantStatus || got.Error != nil || cleanups.Load() != tc.wantCleanups {
+					t.Fatalf("got %s (error %+v) with %d cleanups, want %s", got.Status, got.Error, cleanups.Load(), tc.wantStatus)
+				}
+			})
+		})
+	}
+}
+
 func TestCancelFinishedOrUnknown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m, c := newManager()
