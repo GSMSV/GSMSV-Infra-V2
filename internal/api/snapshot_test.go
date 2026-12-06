@@ -30,10 +30,18 @@ func delSnapshot(t *testing.T, h http.Handler, key, id, snap string) (*httptest.
 	return call(t, h, "DELETE", "/vms/"+id+"/snapshots/"+snap, authed(map[string]string{"Idempotency-Key": key}))
 }
 
-// restore는 POST /vms/{id}/snapshots/{snap}/restore를 보낸다. 본문이 없다.
+// restoreBody는 Server DB에 있는 사양을 담은 되돌리기 본문이다. TestRestoreSnapshot에서 스냅샷 뒤에 바꾼 사양과 같다.
+const restoreBody = `{"vcpu":4,"memory_mb":8192,"ssd_gb":40}`
+
+// restore는 POST /vms/{id}/snapshots/{snap}/restore를 restoreBody로 보낸다.
 func restore(t *testing.T, h http.Handler, key, id, snap string) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
-	return call(t, h, "POST", "/vms/"+id+"/snapshots/"+snap+"/restore", authed(map[string]string{"Idempotency-Key": key}))
+	return restoreWith(t, h, key, id, snap, restoreBody)
+}
+
+func restoreWith(t *testing.T, h http.Handler, key, id, snap, body string) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+	return send(t, h, "POST", "/vms/"+id+"/snapshots/"+snap+"/restore", authed(map[string]string{"Idempotency-Key": key}), body)
 }
 
 // snapshotsOf는 GET /vms/{id}의 snapshots다.
@@ -133,6 +141,15 @@ func TestSnapshotRejects(t *testing.T) {
 			rec, body = send(t, h, "op-1", vmID, "snap-2b3c4d5e")
 			wantError(t, rec, body, http.StatusNotFound, "RESOURCE_NOT_FOUND", false)
 		}
+	})
+
+	t.Run("restore body", func(t *testing.T) {
+		rec, body := restoreWith(t, h, "op-1", vmID, snapID, `{}`)
+		wantError(t, rec, body, http.StatusBadRequest, "INVALID_REQUEST", false)
+		wantFields(t, body, job.Field{Field: "vcpu", Reason: "out_of_range"}, job.Field{Field: "memory_mb", Reason: "out_of_range"}, job.Field{Field: "ssd_gb", Reason: "out_of_range"})
+		// 디스크는 줄이지 않는다 (명세 restoreSnapshot, 사양 바꾸기와 같다).
+		rec, body = restoreWith(t, h, "op-1", vmID, snapID, `{"vcpu":2,"memory_mb":4096,"ssd_gb":10}`)
+		wantError(t, rec, body, http.StatusUnprocessableEntity, "DISK_SHRINK_NOT_ALLOWED", false)
 	})
 
 	t.Run("restore running vm", func(t *testing.T) {
@@ -280,7 +297,7 @@ func TestRestoreSnapshot(t *testing.T) {
 
 		rec, body = restore(t, h, "op-3", vmID, snapID)
 		restored := accepted(t, rec, body, 0)
-		// 되돌리는 동안 디스크 크기를 지켜본다. Proxmox가 찍은 때(20)로 되돌린 뒤 되돌리기 전 값(40)으로 다시 맞춘다.
+		// 되돌리는 동안 디스크 크기를 지켜본다. Proxmox가 찍은 때(20)로 되돌린 뒤 본문 값(40)으로 다시 맞춘다.
 		seen := []any{float64(40)}
 		for range 1000 {
 			if d := specOf(t, h)[2]; seen[len(seen)-1] != d {
@@ -295,12 +312,41 @@ func TestRestoreSnapshot(t *testing.T) {
 			t.Fatalf("ssd_gb went %v, want 40 → 20 → 40", seen)
 		}
 		succeeds(t, h, restored, "snap.restore", vmID)
-		// 스냅샷 뒤에 바꾼 사양은 그대로이고, VM은 꺼진 채다 (명세 restoreSnapshot).
+		// 본문의 사양(스냅샷 뒤에 바꾼 사양)으로 끝나고, VM은 꺼진 채다 (명세 restoreSnapshot).
 		if got, want := specOf(t, h), [4]any{float64(4), float64(8192), float64(40), false}; got != want {
 			t.Fatalf("after restore: %v, want %v", got, want)
 		}
 		if _, st := call(t, h, "GET", "/vms/"+vmID, authed(nil)); st["power"] != "stopped" || !reflect.DeepEqual(st["snapshots"], []any{snapID}) {
 			t.Fatalf("after restore: %v, want stopped and the snapshot kept", st)
+		}
+		// 같은 키에 다른 사양이 오면 422다 (규약 4.3).
+		rec, body = restoreWith(t, h, "op-3", vmID, snapID, `{"vcpu":2,"memory_mb":4096,"ssd_gb":40}`)
+		wantError(t, rec, body, http.StatusUnprocessableEntity, "IDEMPOTENCY_KEY_REUSED", false)
+	})
+}
+
+// TestRestoreSnapshotRetry는 되돌린 뒤 사양 맞추기에서 실패한 되돌리기를 같은 본문으로 다시 보내면
+// 원래 사양으로 끝나는지 본다. 다시 온 요청이 읽는 VM 사양은 이미 스냅샷 때 값이다.
+func TestRestoreSnapshotRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		px := newFake()
+		putPlainVM(px, false)
+		h := vmAPI(px)
+		rec, body := snapshot(t, h, "op-1", vmID, snapID)
+		follow(t, h, accepted(t, rec, body, 0))
+		rec, body = resize(t, h, "op-2", vmID, restoreBody, nil)
+		follow(t, h, accepted(t, rec, body, 0))
+
+		// 찍은 때(20)로 되돌린 뒤 디스크를 다시 늘리다 저장소 자리가 모자라 실패한다.
+		rec, body = send(t, h, "POST", "/vms/"+vmID+"/snapshots/"+snapID+"/restore",
+			authed(map[string]string{"Idempotency-Key": "op-3", "X-Fake-Fail": "NODE_CAPACITY"}), restoreBody)
+		if _, last := follow(t, h, accepted(t, rec, body, 0)); last["status"] != "failed" || jobError(t, last)["code"] != "NODE_CAPACITY" {
+			t.Fatalf("first restore: %v, want failed NODE_CAPACITY", last)
+		}
+		rec, body = restore(t, h, "op-4", vmID, snapID)
+		succeeds(t, h, accepted(t, rec, body, 0), "snap.restore", vmID)
+		if got, want := specOf(t, h), [4]any{float64(4), float64(8192), float64(40), false}; got != want {
+			t.Fatalf("after the retried restore: %v, want %v", got, want)
 		}
 	})
 }

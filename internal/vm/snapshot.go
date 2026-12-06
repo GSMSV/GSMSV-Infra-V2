@@ -110,48 +110,66 @@ func (s *Service) DeleteSnapshot(ctx context.Context, key, id, snap string) (job
 	})
 }
 
+// RestoreRequest는 명세 SnapshotRestoreRequest다. 되돌린 뒤 맞출 사양이고, Server DB에 있는 값이다.
+type RestoreRequest struct {
+	VCPU     int `json:"vcpu"`
+	MemoryMB int `json:"memory_mb"`
+	SSDGB    int `json:"ssd_gb"`
+}
+
 // RestoreSnapshot은 스냅샷으로 되돌리기 작업을 받는다 (명세 restoreSnapshot). key는 멱등 키다. 꺼진 VM만 되돌리고, 꺼진 채로 둔다.
-func (s *Service) RestoreSnapshot(ctx context.Context, key, id, snap string) (job.Job, error) {
+func (s *Service) RestoreSnapshot(ctx context.Context, key, id, snap string, r RestoreRequest) (job.Job, error) {
 	if err := checkPathID(id); err != nil {
 		return job.Job{}, err
 	}
 	if err := checkSnapID(snap); err != nil {
 		return job.Job{}, err
 	}
-	return s.jobs.Submit(ctx, key, fingerprint("snap.restore", struct{ ID, Snap string }{id, snap}), job.Spec{
+	var bad []job.Field
+	for _, f := range []struct {
+		name string
+		v    int
+	}{{"vcpu", r.VCPU}, {"memory_mb", r.MemoryMB}, {"ssd_gb", r.SSDGB}} {
+		if f.v < 1 {
+			bad = append(bad, job.Field{Field: f.name, Reason: "out_of_range"})
+		}
+	}
+	if bad != nil {
+		return job.Job{}, job.Invalid("INVALID_REQUEST", bad...)
+	}
+	return s.jobs.Submit(ctx, key, fingerprint("snap.restore", struct {
+		ID, Snap string
+		R        RestoreRequest
+	}{id, snap, r}), job.Spec{
 		Type:       "snap.restore",
 		ResourceID: id,
 		Line:       s.snapLine(ctx, id),
 		Precheck: func(ctx context.Context) error {
 			v, err := s.snapshotOf(ctx, id, snap)
-			if err == nil && v.Running {
+			switch {
+			case err != nil:
+				return err
+			case v.Running:
 				return &job.Error{Code: "INVALID_STATE"}
+			case r.SSDGB < v.DiskGB:
+				return &job.Error{Code: "DISK_SHRINK_NOT_ALLOWED"}
 			}
-			return err
+			return nil
 		},
 		Steps: []job.Step{{Stage: "running", Run: func(ctx context.Context) error {
-			before, err := s.px.Find(ctx, id)
+			v, err := s.px.Find(ctx, id)
 			if err != nil {
 				return err
 			}
-			if err := s.px.RollbackSnapshot(ctx, before.Ref, snap); err != nil {
+			if err := s.px.RollbackSnapshot(ctx, v.Ref, snap); err != nil {
 				return err
 			}
-			// Proxmox는 사양도 찍은 때로 되돌린다. 그 뒤에 바꾼 사양이 Server의 사양·할당량과 어긋나지 않게
-			// 되돌리기 전 값으로 다시 맞춘다 (명세 restoreSnapshot). 디스크를 먼저 늘리는 것은 Resize와 같다.
-			after, err := s.px.Find(ctx, id)
-			if err != nil {
+			// Proxmox는 사양도 찍은 때로 되돌린다. 되돌리기 전 값이 아니라 본문 값으로 맞춰서, 여기서 실패한 뒤
+			// 같은 본문으로 다시 와도 원래 사양으로 끝난다 (명세 restoreSnapshot).
+			if v, err = s.px.Find(ctx, id); err != nil {
 				return err
 			}
-			if before.DiskGB > after.DiskGB {
-				if err := s.px.ResizeDisk(ctx, after.Ref, before.DiskGB); err != nil {
-					return err
-				}
-			}
-			if before.VCPU == after.VCPU && before.MemoryMB == after.MemoryMB {
-				return nil
-			}
-			return s.px.SetCPUMemory(ctx, after.Ref, before.VCPU, before.MemoryMB)
+			return s.setSpec(ctx, v, r.VCPU, r.MemoryMB, r.SSDGB)
 		}}},
 	})
 }

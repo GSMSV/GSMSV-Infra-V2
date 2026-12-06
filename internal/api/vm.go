@@ -92,8 +92,8 @@ func deleteSnapshot(vms *vm.Service) http.HandlerFunc {
 }
 
 func restoreSnapshot(vms *vm.Service) http.HandlerFunc {
-	return bodiless(func(ctx context.Context, key string, r *http.Request) (job.Job, error) {
-		return vms.RestoreSnapshot(ctx, key, r.PathValue("vm_id"), r.PathValue("snap_id"))
+	return command(func(ctx context.Context, key string, r *http.Request, b vm.RestoreRequest) (job.Job, error) {
+		return vms.RestoreSnapshot(ctx, key, r.PathValue("vm_id"), r.PathValue("snap_id"), b)
 	})
 }
 
