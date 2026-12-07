@@ -96,6 +96,8 @@ type Client interface {
 	// NodeStatus는 node의 총량과 실사용량이다. 닿지 않으면 UPSTREAM_UNAVAILABLE이다.
 	NodeStatus(ctx context.Context, node string) (NodeStatus, error)
 	// VMs는 node에 실제로 있는 VM 전부다. 관리 밖 VM과 템플릿도 넣는다. 닿지 않으면 UPSTREAM_UNAVAILABLE이다.
+	// 목록 한 번으로 답해도 되도록 Pending·Provisioned·Snapshots는 채우지 않아도 되고, VCPU·MemoryMB는 적용을 기다리는 값이
+	// 아니라 지금 적용된 값이어도 된다. VM 하나의 모든 칸은 Find가 준다.
 	VMs(ctx context.Context, node string) ([]VM, error)
 	// Clone은 ref의 노드에 있는 image 템플릿을 ref 자리로 복제하고 name을 붙인다.
 	// VMID_TAKEN, TEMPLATE_NOT_FOUND, NODE_CAPACITY로 실패할 수 있다.
