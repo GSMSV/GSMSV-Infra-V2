@@ -182,3 +182,20 @@ curl -s -X PUT "$BASE/https/routes" -H "$AUTH" -H 'Content-Type: application/jso
 | `PATCH /vms/{vm_id}/spec` | `NODE_CAPACITY`. 디스크 늘리기에서 실패하고 아무것도 바뀌지 않는다. 디스크를 늘리지 않는 요청은 실제처럼 그대로 성공한다 |
 
 `UPSTREAM_TIMEOUT`처럼 동기 오류이기도 한 code는 어느 요청에서든 바로 답한다 (규약 9장). 조회와 방화벽 맞추기 같은 동기 요청은 모든 code가 바로 답한다.
+
+### 실제 Proxmox 시험
+
+실제 Proxmox 클라이언트(`internal/proxmox/real.go`)는 만드는 중이다 (#28). 지금은 읽기(노드 현황, 노드의 VM 목록, 이름으로 VM 찾기)만 있고 엔진은 아직 가짜 모드로만 뜬다. 아래 환경 변수를 넣으면 가짜와 같은 시험이 실제 Proxmox에도 돈다. 시험 풀을 바꾸지 않는다. 변수가 없으면 건너뛰므로 CI에서는 돌지 않는다.
+
+```sh
+go test ./internal/proxmox -run TestReads -v
+```
+
+| 이름 | 뜻 |
+|---|---|
+| `GSMSV_INFRA_PROXMOX_NODES` | 맡을 노드와 그 API 주소. `노드=https://호스트:포트`를 쉼표로 잇는다 (예 `node-a=https://192.0.2.10:8006`). 노드 이름은 Proxmox의 노드 이름과 같아야 한다. 노드가 한 클러스터로 묶여 있지 않아서 노드마다 주소가 따로다 |
+| `GSMSV_INFRA_PROXMOX_TOKENS` | 노드마다의 API 토큰. `노드=사용자@영역!토큰id=비밀`을 쉼표로 잇는다. 저장소·이슈·PR에 쓰지 않는다 |
+| `GSMSV_INFRA_PROXMOX_STORAGE` | VM 디스크를 두는 저장소 이름. 모든 노드가 같은 이름을 쓴다 |
+| `GSMSV_INFRA_PROXMOX_CA_FILE` | Proxmox 인증서를 믿을 CA 묶음(PEM) 파일. 자체 서명 인증서면 노드마다의 `/etc/pve/pve-root-ca.pem`을 이어 붙인다. 비우면 시스템 인증서만 믿는다. 인증서 검사는 끄지 않는다 |
+
+토큰에는 시험에 필요한 권한만 준다. 읽기에는 `Sys.Audit`(`/nodes/{노드}`), `VM.Audit`(VM 또는 시험 풀), `Datastore.Audit`(`/storage/{저장소}`)가 필요하다. VM 목록과 노드의 사양 합계에는 토큰이 `VM.Audit`으로 볼 수 있는 VM만 들어간다.
