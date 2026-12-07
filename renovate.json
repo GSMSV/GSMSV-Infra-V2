@@ -9,25 +9,28 @@
   "labels": ["chore"],
   "prConcurrentLimit": 5,
   "commitMessagePrefix": "build(deps):",
-  "commitMessageAction": "업데이트",
+  "commitMessageAction": "",
   "commitMessageTopic": "{{depName}}",
-  "commitMessageExtra": "{{currentVersion}}에서 {{newVersion}}로",
+  "commitMessageExtra": "{{currentVersion}} → {{newVersion}}",
+  "commitMessageSuffix": "업데이트",
   "packageRules": [
     {
       "description": "자잘한 minor·patch 업데이트는 한 PR로 묶는다",
       "matchUpdateTypes": ["minor", "patch"],
-      "groupName": "minor·patch 업데이트"
+      "groupName": "minor·patch 묶음"
     },
     {
       "description": "GitHub Actions 업데이트는 따로 묶는다",
       "matchManagers": ["github-actions"],
-      "groupName": "github-actions 업데이트",
+      "groupName": "github-actions 묶음",
       "commitMessagePrefix": "ci(deps):"
     }
   ],
   "vulnerabilityAlerts": {
     "labels": ["bug"],
     "commitMessagePrefix": "fix(deps):",
-    "commitMessageAction": "보안 업데이트"
+    "commitMessageAction": "",
+    "commitMessageExtra": "{{newVersion}}",
+    "commitMessageSuffix": "보안 업데이트"
   }
 }
